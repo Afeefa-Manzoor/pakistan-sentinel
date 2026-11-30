@@ -1,0 +1,51 @@
+{
+  "_comment": "PLACEHOLDER THRESHOLDS — TODO: Calibrate all winter thresholds against historical NHMP/PDMA/CAA closure days before Phase 2.",
+  "season": "winter",
+  "stale_minutes": 45,
+  "profiles": {
+    "plains_fog": {
+      "label": "Plains Fog & Smog (Punjab / North Sindh)",
+      "_todo": "PLACEHOLDER: TODO calibrate visibility/PM2.5 thresholds on past M-2/M-4/N-5 fog closure days.",
+      "thresholds_status": "PLACEHOLDER",
+      "visibility_amber_m": 1000,
+      "fog_risk": {
+        "visibility_m": 2000,
+        "humidity_pct": 90
+      },
+      "pm25_amber_ugm3": 150,
+      "wind_amber_kmh": 50,
+      "precip_amber_mm": 10.0
+    },
+    "mountain": {
+      "label": "Mountain Winter Routes (GB / AJK / North KP)",
+      "_todo": "PLACEHOLDER: TODO calibrate snow/freezing-precip/wind thresholds on past KKH/Babusar/Lowari closure days.",
+      "thresholds_status": "PLACEHOLDER",
+      "visibility_amber_m": 800,
+      "freezing_precip": {
+        "max_temp_c": 1.0,
+        "min_precip_mm": 0.2
+      },
+      "precip_amber_mm": 2.0,
+      "wind_amber_kmh": 45,
+      "pm25_amber_ugm3": 150
+    },
+    "coastal": {
+      "label": "Coastal Belt (Karachi / Thatta / Gwadar)",
+      "_todo": "PLACEHOLDER: TODO calibrate coastal wind/visibility/rain thresholds on past coastal advisories.",
+      "thresholds_status": "PLACEHOLDER",
+      "visibility_amber_m": 1000,
+      "wind_amber_kmh": 45,
+      "precip_amber_mm": 15.0,
+      "pm25_amber_ugm3": 150
+    },
+    "arid": {
+      "label": "Arid Plateau (Balochistan)",
+      "_todo": "PLACEHOLDER: TODO calibrate dust/wind/flash-rain thresholds on past Balochistan highway disruptions.",
+      "thresholds_status": "PLACEHOLDER",
+      "visibility_amber_m": 1000,
+      "wind_amber_kmh": 50,
+      "precip_amber_mm": 8.0,
+      "pm25_amber_ugm3": 180
+    }
+  }
+}
