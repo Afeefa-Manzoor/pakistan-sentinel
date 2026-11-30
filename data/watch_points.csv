@@ -1,0 +1,94 @@
+id,name,type,region,province,lat,lon,road,profile,check
+city_islamabad,Islamabad,city,Islamabad,ICT,33.72148,73.04329,,plains_fog,no
+city_lahore,Lahore,city,Central Punjab,Punjab,31.558,74.35071,,plains_fog,no
+city_rawalpindi,Rawalpindi,city,Potohar,Punjab,33.59733,73.0479,,plains_fog,no
+city_faisalabad,Faisalabad,city,Central Punjab,Punjab,31.41554,73.08969,,plains_fog,no
+city_multan,Multan,city,South Punjab,Punjab,30.19679,71.47824,,plains_fog,no
+city_gujranwala,Gujranwala,city,Upper Punjab,Punjab,32.15567,74.18705,,plains_fog,no
+city_gujrat,Gujrat,city,Upper Punjab,Punjab,32.5742,74.07542,,plains_fog,no
+city_sargodha,Sargodha,city,Central Punjab,Punjab,32.08586,72.67418,,plains_fog,no
+city_sahiwal,Sahiwal,city,Central Punjab,Punjab,30.66595,73.10186,,plains_fog,no
+city_bahawalpur,Bahawalpur,city,South Punjab,Punjab,29.39779,71.6752,,plains_fog,no
+city_dg_khan,Dera Ghazi Khan,city,South Punjab,Punjab,30.04587,70.64029,,plains_fog,no
+city_karachi,Karachi,city,Sindh Coast,Sindh,24.8608,67.0104,,coastal,no
+city_hyderabad,Hyderabad,city,Lower Sindh,Sindh,25.39689,68.37718,,plains_fog,no
+city_sukkur,Sukkur,city,North Sindh,Sindh,27.70323,68.85889,,plains_fog,no
+city_larkana,Larkana,city,North Sindh,Sindh,27.55898,68.21204,,plains_fog,no
+city_mirpurkhas,Mirpurkhas,city,East Sindh,Sindh,25.5276,69.01255,,plains_fog,no
+city_nawabshah,Nawabshah (Shaheed Benazirabad),city,Central Sindh,Sindh,26.23939,68.40369,,plains_fog,no
+city_thatta,Thatta (Banbhore),city,Sindh Coast,Sindh,24.74745,67.92353,,coastal,no
+city_peshawar,Peshawar,city,Peshawar Valley,KP,34.008,71.57849,,plains_fog,no
+city_mardan,Mardan,city,Peshawar Valley,KP,34.19794,72.04965,,plains_fog,no
+city_abbottabad,Abbottabad (Hazara),city,Hazara,KP,34.1463,73.21168,,mountain,no
+city_mingora,Mingora (Malakand),city,Malakand,KP,34.7795,72.36265,,mountain,no
+city_kohat,Kohat,city,Central KP,KP,33.58196,71.44929,,plains_fog,no
+city_bannu,Bannu,city,South KP,KP,32.98527,70.60403,,plains_fog,no
+city_di_khan,Dera Ismail Khan,city,South KP,KP,31.83129,70.9017,,plains_fog,no
+city_quetta,Quetta,city,North Balochistan,Balochistan,30.18414,67.00141,,arid,no
+city_khuzdar,Khuzdar (Kalat),city,Central Balochistan,Balochistan,27.81193,66.61096,,arid,no
+city_turbat,Turbat (Makran),city,Makran,Balochistan,26.00122,63.04849,,arid,no
+city_sibi,Sibi,city,East Balochistan,Balochistan,29.54299,67.87726,,arid,no
+city_zhob,Zhob,city,North Balochistan,Balochistan,31.34082,69.4493,,arid,no
+city_dera_murad_jamali,Dera Murad Jamali (Nasirabad),city,Nasirabad,Balochistan,28.54657,68.22308,,arid,no
+city_loralai,Loralai,city,East Balochistan,Balochistan,30.37051,68.59795,,arid,no
+city_kharan,Kharan (Rakhshan),city,Rakhshan,Balochistan,28.58459,65.41501,,arid,no
+city_gwadar,Gwadar,city,Makran Coast,Balochistan,25.12163,62.32541,,coastal,no
+city_muzaffarabad,Muzaffarabad,city,North AJK,AJK,34.37002,73.47082,,mountain,no
+city_mirpur_ajk,Mirpur,city,South AJK,AJK,33.14782,73.75187,,plains_fog,no
+city_rawalakot,Rawalakot (Poonch),city,Poonch,AJK,33.85782,73.76043,,mountain,no
+city_gilgit,Gilgit,city,Gilgit,GB,35.91869,74.31245,,mountain,no
+city_skardu,Skardu (Baltistan),city,Baltistan,GB,35.29787,75.63372,,mountain,no
+city_chilas,Chilas (Diamer),city,Diamer,GB,35.41287,74.10407,,mountain,no
+hwy_m1_charsadda,Charsadda Interchange (M-1),highway,Peshawar Valley,KP,34.14822,71.7406,M-1,plains_fog,yes
+hwy_m1_rashakai,Rashakai Interchange (M-1),highway,Peshawar Valley,KP,34.11788,72.02291,M-1,plains_fog,yes
+hwy_m1_swabi,Swabi Interchange (M-1),highway,Peshawar Valley,KP,34.12018,72.46982,M-1,plains_fog,yes
+hwy_m1_hasan_abdal,Burhan / Hasan Abdal (M-1),highway,Potohar,Punjab,33.8218,72.68918,M-1,plains_fog,yes
+hwy_m2_chakri,Chakri Interchange (M-2),highway,Potohar,Punjab,33.2924,72.76179,M-2,plains_fog,yes
+hwy_m2_balkasar,Balkasar Interchange (M-2),highway,Potohar,Punjab,32.93737,72.64439,M-2,plains_fog,yes
+hwy_m2_kallar_kahar,Kallar Kahar (M-2),highway,Salt Range,Punjab,32.77998,72.69793,M-2,plains_fog,yes
+hwy_m2_lilla,Lilla Interchange (M-2),highway,Central Punjab,Punjab,32.56576,72.75097,M-2,plains_fog,yes
+hwy_m2_bhera,Bhera Interchange (M-2),highway,Central Punjab,Punjab,32.48206,72.90865,M-2,plains_fog,yes
+hwy_m2_kot_momin,Kot Momin / Salam Interchange (M-2),highway,Central Punjab,Punjab,32.30762,73.03178,M-2,plains_fog,yes
+hwy_m2_pindi_bhattian,Pindi Bhattian (M-2/M-4),highway,Central Punjab,Punjab,31.89844,73.27339,M-2,plains_fog,yes
+hwy_m2_sheikhupura,Sheikhupura Interchange (M-2),highway,Central Punjab,Punjab,31.71287,73.98556,M-2,plains_fog,yes
+hwy_m3_nankana_sahib,Nankana Sahib (M-3),highway,Central Punjab,Punjab,31.4501,73.70653,M-3,plains_fog,yes
+hwy_m3_jaranwala,Jaranwala Interchange (M-3),highway,Central Punjab,Punjab,31.3332,73.41868,M-3,plains_fog,yes
+hwy_m3_samundri,Samundri Interchange (M-3),highway,Central Punjab,Punjab,31.06123,72.95858,M-3,plains_fog,yes
+hwy_m3_abdul_hakim,Abdul Hakim Interchange (M-3),highway,South Punjab,Punjab,30.55195,72.12616,M-3,plains_fog,yes
+hwy_m4_sangla_hill,Sangla Hill Interchange (M-4),highway,Central Punjab,Punjab,31.71667,73.38333,M-4,plains_fog,yes
+hwy_m4_gojra,Gojra Interchange (M-4),highway,Central Punjab,Punjab,31.14926,72.68323,M-4,plains_fog,yes
+hwy_m4_toba_tek_singh,Toba Tek Singh (M-4),highway,Central Punjab,Punjab,30.97127,72.48275,M-4,plains_fog,yes
+hwy_m4_shorkot,Shorkot Interchange (M-4),highway,South Punjab,Punjab,30.83507,72.07594,M-4,plains_fog,yes
+hwy_m4_khanewal,Khanewal Interchange (M-4),highway,South Punjab,Punjab,30.30173,71.93212,M-4,plains_fog,yes
+hwy_m5_jalalpur_pirwala,Jalalpur Pirwala (M-5),highway,South Punjab,Punjab,29.5051,71.22202,M-5,plains_fog,yes
+hwy_m5_uch_sharif,Uch Sharif Interchange (M-5),highway,South Punjab,Punjab,29.23867,71.06218,M-5,plains_fog,yes
+hwy_m5_rahim_yar_khan,Rahim Yar Khan (M-5),highway,South Punjab,Punjab,28.41987,70.30345,M-5,plains_fog,yes
+hwy_m5_bhong,Bhong / Sadiqabad (M-5),highway,South Punjab,Punjab,28.42341,69.91107,M-5,plains_fog,yes
+hwy_m5_ubauro,Ubauro (M-5),highway,North Sindh,Sindh,28.16429,69.73114,M-5,plains_fog,yes
+hwy_m5_ghotki,Ghotki (M-5),highway,North Sindh,Sindh,28.00437,69.31569,M-5,plains_fog,yes
+hwy_m11_muridke,Muridke / Kala Shah Kaku (M-11),highway,Upper Punjab,Punjab,31.80258,74.25772,M-11,plains_fog,yes
+hwy_m11_daska,Daska Interchange (M-11),highway,Upper Punjab,Punjab,32.32422,74.35039,M-11,plains_fog,yes
+hwy_m11_sambrial,Sambrial / Sialkot (M-11),highway,Upper Punjab,Punjab,32.47835,74.35338,M-11,plains_fog,yes
+hwy_n5_nowshera,Nowshera (N-5),highway,Peshawar Valley,KP,34.01583,71.98123,N-5,plains_fog,yes
+hwy_n5_jhelum,Jhelum (N-5),highway,Upper Punjab,Punjab,32.93448,73.73102,N-5,plains_fog,yes
+hwy_n5_wazirabad,Wazirabad (N-5),highway,Upper Punjab,Punjab,32.44324,74.12,N-5,plains_fog,yes
+hwy_n5_okara,Okara (N-5),highway,Central Punjab,Punjab,30.81029,73.45155,N-5,plains_fog,yes
+hwy_n5_moro,Moro (N-5),highway,Central Sindh,Sindh,26.66317,68.00016,N-5,plains_fog,yes
+mtn_kkh_besham,Besham (KKH),mountain,Kohistan,KP,34.92937,72.87911,KKH,mountain,yes
+mtn_kkh_dasu,Dasu (KKH),mountain,Kohistan,KP,35.29169,73.2906,KKH,mountain,yes
+mtn_kkh_jaglot,Jaglot (KKH),mountain,Gilgit,GB,35.68842,74.62412,KKH,mountain,yes
+mtn_kkh_hunza,Karimabad / Hunza (KKH),mountain,Hunza,GB,36.32692,74.66141,KKH,mountain,yes
+mtn_kkh_passu,Passu (KKH),mountain,Gojal,GB,36.46632,74.89415,KKH,mountain,yes
+mtn_kkh_mor_khun,Mor Khun / Sost Approach (KKH),mountain,Gojal,GB,36.61268,74.86371,KKH,mountain,yes
+mtn_babusar_kaghan,Kaghan (N-15),mountain,Kaghan Valley,KP,34.77675,73.5253,N-15,mountain,yes
+mtn_babusar_naran,Naran (N-15 Babusar),mountain,Kaghan Valley,KP,34.90532,73.64864,N-15,mountain,yes
+mtn_babusar_pass,Babusar Pass (N-15),mountain,Kaghan-Diamer,GB,35.14599,74.04869,N-15,mountain,yes
+mtn_lowari_dir,Upper Dir (N-45 Lowari),mountain,Dir,KP,35.2074,71.8768,N-45,mountain,yes
+mtn_lowari_drosh,Drosh (N-45 Lowari),mountain,Chitral,KP,35.56036,71.79604,N-45,mountain,yes
+mtn_lowari_chitral,Chitral (N-45 Lowari),mountain,Chitral,KP,35.8518,71.78636,N-45,mountain,yes
+apt_lahore,Allama Iqbal Intl Airport (Lahore),airport,Central Punjab,Punjab,31.52156,74.40359,,plains_fog,no
+apt_islamabad,Islamabad Intl Airport,airport,Potohar,Punjab,33.55073,72.82574,,plains_fog,no
+apt_karachi,Jinnah Intl Airport (Karachi),airport,Sindh Coast,Sindh,24.90655,67.1608,,coastal,no
+apt_multan,Multan Intl Airport,airport,South Punjab,Punjab,30.20322,71.41911,,plains_fog,no
+apt_peshawar,Bacha Khan Intl Airport (Peshawar),airport,Peshawar Valley,KP,33.99391,71.51458,,plains_fog,no
+apt_quetta,Quetta Intl Airport,airport,North Balochistan,Balochistan,30.25137,66.93776,,arid,no
