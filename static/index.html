@@ -209,6 +209,20 @@
     @keyframes pulse-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
     .maplibregl-ctrl-group { background: var(--panel) !important; border: 1px solid var(--panel-border) !important; }
     .maplibregl-ctrl-group button span { filter: invert(0.9); }
+
+    .few-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 4px; padding: 5px 8px; margin-bottom: 6px; font-size: 11px; color: #fcd34d;
+    }
+    @media (max-width: 900px) {
+      html, body { overflow-y: auto; height: auto; }
+      #map { position: relative; height: 52vh; min-height: 320px; }
+      .topbar { position: sticky; top: 0; height: auto; flex-wrap: wrap; padding: 8px 10px; }
+      .national-ticker { position: relative; top: 0; left: 0; right: 0; margin: 6px 10px; }
+      .left-rail, .right-rail { position: static; width: auto; margin: 8px 10px; max-height: none; }
+      .detail-card { max-height: none; }
+    }
   </style>
 </head>
 <body>
@@ -320,8 +334,12 @@
 
     <section class="feed-panel hud-panel">
       <div class="section-header">
-        <span>Latest Incidents</span>
-        <span id="feed-count">0</span>
+        <span>Today's Headlines (<span id="feed-count">0</span>)</span>
+        <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 2px 6px; font-size: 10px;">URDU: OFF</button>
+      </div>
+      <div id="few-reports-banner" class="few-banner" style="display: none;">
+        <span>Few reports in the last 24h</span>
+        <button class="btn-hud" id="btn-48h" type="button" style="padding: 2px 6px; font-size: 10px;">Show last 48h</button>
       </div>
       <div class="scroll-list" id="incident-feed"></div>
     </section>
@@ -358,12 +376,15 @@
     const state = {
       incidents: [],
       national: [],
+      headlines: [],
       conditions: [],
       incidentMarkers: [],
       conditionMarkers: [],
       showIncidents: true,
       showConditions: false,
       replayMode: false,
+      urduHeadlines: false,
+      hoursWindow: 24,
       categoryFilter: "all",
       severityFilter: "all",
       outlineLoaded: false,
@@ -440,11 +461,12 @@
     }
 
     async function loadIncidents() {
-      const res = await fetch(`/api/incidents?replay=${state.replayMode ? "true" : "false"}`);
+      const res = await fetch(`/api/incidents?replay=${state.replayMode ? "true" : "false"}&hours=${state.hoursWindow}`);
       if (!res.ok) return;
       const data = await res.json();
       state.incidents = data.incidents || [];
       state.national = data.national || [];
+      state.headlines = data.headlines || [];
 
       const counts = data.counts || {};
       document.getElementById("cnt-critical").textContent = counts.critical ?? 0;
@@ -453,8 +475,14 @@
       document.getElementById("cnt-info").textContent = counts.info ?? 0;
       document.getElementById("layer-cnt-incidents").textContent = state.incidents.length;
 
-      if (data.last_checked) {
-        document.getElementById("last-checked").textContent = formatHHMM(data.last_checked);
+      const fewBanner = document.getElementById("few-reports-banner");
+      fewBanner.style.display = (!state.replayMode && data.few_reports && state.hoursWindow === 24) ? "flex" : "none";
+
+      const checkedEl = document.getElementById("last-checked");
+      if (data.is_updating) {
+        checkedEl.textContent = "Updating...";
+      } else if (data.last_checked) {
+        checkedEl.textContent = formatHHMM(data.last_checked);
       }
 
       renderNationalTicker();
@@ -534,23 +562,34 @@
       state.incidentMarkers.forEach((m) => m.remove());
       state.incidentMarkers = [];
       const items = filteredIncidents();
-      document.getElementById("feed-count").textContent = items.length;
+      const headlineItems = (state.headlines.length ? state.headlines : items).filter((inc) => {
+        if (state.categoryFilter !== "all" && inc.category !== state.categoryFilter) return false;
+        if (state.severityFilter !== "all" && inc.severity !== state.severityFilter) return false;
+        return true;
+      }).slice(0, 15);
+      document.getElementById("feed-count").textContent = headlineItems.length;
 
       const feedEl = document.getElementById("incident-feed");
-      feedEl.innerHTML = items.length ? items.map((inc, idx) => `
+      feedEl.innerHTML = headlineItems.length ? headlineItems.map((inc, idx) => {
+        const icon = CATEGORY_ICONS[inc.category] || "\u2022";
+        const placeTag = inc.national ? `<span class="meta-tag" style="color: var(--info);">National</span>` : escapeHtml(inc.location_text || "Pakistan");
+        const titleTxt = (state.urduHeadlines && inc.reason_ur) ? inc.reason_ur : inc.title;
+        return `
         <div class="feed-item" data-inc-idx="${idx}">
           <div class="feed-top">
-            <span style="color: var(--${inc.severity}); font-weight: 700;">${escapeHtml(inc.severity.toUpperCase())} &bull; ${escapeHtml(inc.category)}</span>
-            <span>${escapeHtml(hoursAgoText(inc.published_at))}</span>
+            <span style="color: var(--${inc.severity}); font-weight: 700;">${icon} ${escapeHtml(inc.severity.toUpperCase())}</span>
+            <span>${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${inc.source_count} outlet${inc.source_count === 1 ? "" : "s"}</span>
           </div>
-          <div class="feed-title">${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(inc.title)}</div>
+          <div class="feed-title" style="${state.urduHeadlines ? "direction:rtl;text-align:right;" : ""}">${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(titleTxt)}</div>
+          <div style="font-size: 10.5px; color: var(--muted); margin-top: 3px;">${placeTag}</div>
         </div>
-      `).join("") : `<div style="color: var(--muted); font-size: 12px;">No matching incidents.</div>`;
+      `;
+      }).join("") : `<div style="color: var(--muted); font-size: 12px;">No matching incidents.</div>`;
 
       feedEl.querySelectorAll("[data-inc-idx]").forEach((node) => {
         node.addEventListener("click", () => {
-          const inc = items[Number(node.dataset.incIdx)];
-          if (inc.lat != null && inc.lon != null) {
+          const inc = headlineItems[Number(node.dataset.incIdx)];
+          if (!inc.national && inc.lat != null && inc.lon != null) {
             map.flyTo({ center: [inc.lon, inc.lat], zoom: Math.max(map.getZoom(), 8.2), speed: 1.2 });
           }
           showIncidentCard(inc);
@@ -671,6 +710,16 @@
     document.getElementById("filter-category").addEventListener("change", (e) => { state.categoryFilter = e.target.value; renderIncidents(); });
     document.getElementById("filter-severity").addEventListener("change", (e) => { state.severityFilter = e.target.value; renderIncidents(); });
     document.getElementById("btn-reset-view").addEventListener("click", () => fitPakistanView(700));
+    document.getElementById("btn-urdu-toggle").addEventListener("click", (e) => {
+      state.urduHeadlines = !state.urduHeadlines;
+      e.currentTarget.textContent = state.urduHeadlines ? "URDU: ON" : "URDU: OFF";
+      e.currentTarget.classList.toggle("active", state.urduHeadlines);
+      renderIncidents();
+    });
+    document.getElementById("btn-48h").addEventListener("click", async () => {
+      state.hoursWindow = 48;
+      await loadIncidents();
+    });
 
     document.getElementById("btn-replay").addEventListener("click", async (e) => {
       state.replayMode = !state.replayMode;

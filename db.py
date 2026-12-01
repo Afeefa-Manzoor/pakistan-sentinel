@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -551,11 +551,14 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
 
 def get_incidents(
     include_replay: bool = False,
+    hours: int = 24,
     now_iso: str | None = None,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> list[dict[str, Any]]:
-    """Return active incidents (live only by default, or including replay when requested)."""
-    ts = now_iso or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    """Return active incidents within `hours`, ranked by severity, confirmation, then recency."""
+    now_dt = datetime.fromisoformat(now_iso.replace("Z", "+00:00")) if now_iso else datetime.now(timezone.utc)
+    ts = now_dt.replace(microsecond=0).isoformat()
+    cutoff_iso = (now_dt - timedelta(hours=hours)).replace(microsecond=0).isoformat()
     with get_connection(db_path) as conn:
         conn.execute(
             "UPDATE incidents SET active = 0 WHERE active = 1 AND expires_at <= ?",
@@ -575,7 +578,7 @@ def get_incidents(
                 WHERE o2.point_id = i.nearest_point_id
                 ORDER BY o2.id DESC LIMIT 1
             )
-            WHERE i.active = 1 AND i.expires_at > ? {replay_clause}
+            WHERE i.active = 1 AND i.expires_at > ? AND (i.is_replay = 1 OR i.published_at >= ?) {replay_clause}
             ORDER BY
                 CASE i.severity
                     WHEN 'critical' THEN 1
@@ -583,8 +586,9 @@ def get_incidents(
                     WHEN 'notable' THEN 3
                     ELSE 4
                 END,
+                i.confirmed DESC,
                 i.published_at DESC
             """,
-            (ts,),
+            (ts, cutoff_iso),
         ).fetchall()
     return [dict(r) for r in rows]

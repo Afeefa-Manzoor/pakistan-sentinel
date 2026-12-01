@@ -17,7 +17,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agents import process_incidents_pipeline, sync_usgs_earthquakes
+from agents import cleanup_outside_pakistan, process_incidents_pipeline, sync_usgs_earthquakes
 from db import (
     DEFAULT_DB_PATH,
     get_active_events,
@@ -46,6 +46,7 @@ REFRESH_INTERVAL_MINUTES = 15
 MAX_ARTICLES_PER_CYCLE = 40
 
 _last_refresh_utc: str | None = None
+_is_updating: bool = False
 _refresh_lock = threading.Lock()
 
 
@@ -91,9 +92,12 @@ def refresh_all_points(
     csv_path: Path = WATCH_POINTS_CSV,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
-    """Fetch live weather + run USGS/RSS/Gemini incident pipeline."""
-    global _last_refresh_utc
-    with _refresh_lock:
+    """Fetch live weather + run USGS/RSS/Gemini incident pipeline (non-overlapping)."""
+    global _last_refresh_utc, _is_updating
+    if not _refresh_lock.acquire(blocking=False):
+        return {"skipped": True, "reason": "refresh already in progress", "last_updated": _last_refresh_utc}
+    _is_updating = True
+    try:
         points = load_watch_points(csv_path)
         upsert_points(points, db_path=db_path)
 
@@ -145,11 +149,15 @@ def refresh_all_points(
             "agents": agent_stats,
             "last_updated": _last_refresh_utc,
         }
+    finally:
+        _is_updating = False
+        _refresh_lock.release()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    cleanup_outside_pakistan()
     points = load_watch_points(WATCH_POINTS_CSV)
     upsert_points(points)
 
@@ -210,6 +218,7 @@ def health():
     return {
         "status": "ok",
         "last_updated": _last_refresh_utc,
+        "is_updating": _is_updating,
         "replay_mode": os.getenv("REPLAY", "").strip() == "1",
     }
 
@@ -227,9 +236,9 @@ def api_events():
 
 
 @app.get("/api/incidents")
-def api_incidents(replay: bool = Query(default=False)):
-    """Return active map incidents + national ticker items (hides replay unless replay=true)."""
-    rows = get_incidents(include_replay=replay)
+def api_incidents(replay: bool = Query(default=False), hours: int = Query(default=24, ge=1, le=168)):
+    """Return active map incidents + national ticker items + top 15 Today's Headlines."""
+    rows = get_incidents(include_replay=replay, hours=hours)
     map_items: list[dict[str, Any]] = []
     national_items: list[dict[str, Any]] = []
     sev_counts = {"critical": 0, "serious": 0, "notable": 0, "info": 0}
@@ -245,9 +254,13 @@ def api_incidents(replay: bool = Query(default=False)):
     return {
         "incidents": map_items,
         "national": national_items,
+        "headlines": rows[:15],
         "counts": sev_counts,
         "total": len(rows),
+        "few_reports": len(rows) < 5,
+        "hours": hours,
         "replay": replay,
+        "is_updating": _is_updating,
         "last_checked": _last_refresh_utc,
     }
 

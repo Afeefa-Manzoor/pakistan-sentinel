@@ -140,6 +140,7 @@ def test_national_ticker_rule(tmp_path):
             {
                 **items[0],
                 "is_incident": True,
+                "country": "pakistan",
                 "category": "national_milestone",
                 "location_text": "Pakistan",
                 "status": "ongoing",
@@ -225,4 +226,81 @@ def test_only_pakistan_drops_foreign_news(tmp_path):
     )
     assert stats["incidents_saved"] == 0
     assert stats["dropped"] == 1
+
+
+def test_ranking_order_and_48h_fallback(tmp_path):
+    from db import upsert_incident
+
+    db_file = tmp_path / "rank.db"
+    init_db(db_file)
+    future_exp = (NOW + timedelta(hours=48)).isoformat()
+
+    # 1: notable, unconfirmed, recent
+    upsert_incident(
+        {
+            "dedup_key": "k1",
+            "title": "Notable recent",
+            "category": "civic",
+            "severity": "notable",
+            "status": "ongoing",
+            "location_text": "Lahore",
+            "lat": 31.55,
+            "lon": 74.35,
+            "national": False,
+            "confirmed": False,
+            "source_count": 1,
+            "sources_json": "[]",
+            "reason_en": "EN",
+            "reason_ur": "UR",
+            "published_at": (NOW - timedelta(hours=1)).isoformat(),
+            "created_at": NOW.isoformat(),
+            "expires_at": future_exp,
+            "is_replay": False,
+            "active": True,
+        },
+        db_path=db_file,
+    )
+    # 2: critical, confirmed, older (30h ago -> only in 48h window)
+    upsert_incident(
+        {
+            "dedup_key": "k2",
+            "title": "Critical 30h ago",
+            "category": "accident_fire",
+            "severity": "critical",
+            "status": "ongoing",
+            "location_text": "Karachi",
+            "lat": 24.86,
+            "lon": 67.01,
+            "national": False,
+            "confirmed": True,
+            "source_count": 2,
+            "sources_json": "[]",
+            "reason_en": "EN",
+            "reason_ur": "UR",
+            "published_at": (NOW - timedelta(hours=30)).isoformat(),
+            "created_at": NOW.isoformat(),
+            "expires_at": future_exp,
+            "is_replay": False,
+            "active": True,
+        },
+        db_path=db_file,
+    )
+
+    rows_24 = get_incidents(include_replay=False, hours=24, now_iso=NOW.isoformat(), db_path=db_file)
+    assert [r["dedup_key"] for r in rows_24] == ["k1"]
+
+    rows_48 = get_incidents(include_replay=False, hours=48, now_iso=NOW.isoformat(), db_path=db_file)
+    assert [r["dedup_key"] for r in rows_48] == ["k2", "k1"]
+
+
+def test_refresh_lock_prevents_overlap():
+    import app as app_mod
+
+    assert app_mod._refresh_lock.acquire(blocking=False)
+    try:
+        res = app_mod.refresh_all_points()
+        assert res["skipped"] is True
+    finally:
+        app_mod._refresh_lock.release()
+
 
