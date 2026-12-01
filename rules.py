@@ -124,12 +124,21 @@ def classify_point(
     current_time = now or datetime.now(timezone.utc)
     checked_at = current_time.replace(microsecond=0).isoformat()
 
-    if confirmed_event and confirmed_event.get("source"):
+    if confirmed_event:
+        confidence = int(confirmed_event.get("confidence", 100))
+        source_text = (
+            confirmed_event.get("source_name")
+            or confirmed_event.get("source")
+            or confirmed_event.get("source_url")
+            or ""
+        ).strip()
+        has_source = bool(source_text)
+        colour = "red" if (confidence >= 60 and has_source) else "amber"
         return {
-            "colour": "red",
-            "reason": confirmed_event.get("summary") or "Confirmed disruption reported.",
-            "source": confirmed_event["source"],
-            "checked_at": confirmed_event.get("reported_at") or checked_at,
+            "colour": colour,
+            "reason": confirmed_event.get("reason_en") or confirmed_event.get("summary") or "Confirmed disruption reported.",
+            "source": source_text or "None",
+            "checked_at": confirmed_event.get("published_at") or confirmed_event.get("reported_at") or checked_at,
         }
 
     stale_minutes = int(config.get("stale_minutes", 45))
