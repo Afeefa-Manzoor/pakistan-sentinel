@@ -447,6 +447,76 @@
       border: 1px solid rgba(56, 189, 248, 0.25);
     }
 
+    .meta-tag.replay {
+      color: #c4b5fd;
+      border-color: rgba(167, 139, 250, 0.45);
+      background: rgba(139, 92, 246, 0.14);
+      font-weight: 700;
+    }
+
+    .urdu-text {
+      direction: rtl;
+      text-align: right;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #f1f5f9;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.08);
+    }
+
+    .source-link {
+      color: var(--cyan);
+      text-decoration: none;
+      word-break: break-word;
+    }
+
+    .source-link:hover {
+      text-decoration: underline;
+    }
+
+    .activity-list {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 280px;
+      padding-right: 2px;
+    }
+
+    .activity-item {
+      background: rgba(5, 8, 15, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 4px;
+      padding: 7px 9px;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
+
+    .activity-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--cyan);
+      margin-bottom: 2px;
+    }
+
+    .activity-time {
+      color: var(--muted);
+    }
+
+    .activity-action {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .activity-result {
+      color: var(--muted);
+    }
+
     /* Custom CSS Map Markers */
     .sentinel-marker {
       width: 14px;
@@ -662,13 +732,12 @@
     <section class="agent-panel hud-panel">
       <div class="section-header">
         <span>Agent Activity</span>
-        <span class="agent-pill">PHASE 1</span>
+        <span id="agent-mode-pill" class="agent-pill">ADK PIPELINE</span>
       </div>
-      <div class="agent-empty">
-        <div style="color: var(--text); font-weight: 600;">No Autonomous Agents Active Yet</div>
-        <div>
-          Phase 1 runs scheduled Open-Meteo checks + regional rule profiles.
-          News, Verifier, and Briefing agents (Google ADK + Gemini) will stream verified alerts here in Phase 2.
+      <div id="activity-list" class="activity-list">
+        <div class="agent-empty">
+          <div style="color: var(--text); font-weight: 600;">Waiting for Agent Cycle</div>
+          <div>Parser, Verifier, Briefing &amp; Checker steps will appear here every 15 minutes.</div>
         </div>
       </div>
     </section>
@@ -761,6 +830,7 @@
 
       await loadPakistanOutline();
       await loadWatchPoints();
+      await loadAgentActivity();
     });
 
     async function loadPakistanOutline() {
@@ -943,6 +1013,18 @@
       const checkTag = p.check === "yes"
         ? `<span class="meta-tag verify">COORD CHECK</span>`
         : "";
+      const replayTag = p.is_replay
+        ? `<span class="meta-tag replay">REPLAY &bull; ${escapeHtml((p.event_published_at || "").slice(0, 10))}</span>`
+        : "";
+      const confTag = p.confidence != null
+        ? `<span class="meta-tag">CONF ${escapeHtml(p.confidence)}%</span>`
+        : "";
+      const urduBlock = p.reason_ur
+        ? `<div class="urdu-text">${escapeHtml(p.reason_ur)}</div>`
+        : "";
+      const sourceHtml = p.source_url
+        ? `<a class="source-link" href="${escapeHtml(p.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.source)} &#8599;</a>`
+        : escapeHtml(p.source);
 
       document.getElementById("detail-body").className = "";
       document.getElementById("detail-body").innerHTML = `
@@ -952,6 +1034,8 @@
         </div>
 
         <div class="detail-meta">
+          ${replayTag}
+          ${confTag}
           <span class="meta-tag">${escapeHtml(p.type.toUpperCase())}</span>
           <span class="meta-tag">${escapeHtml(p.province)} &bull; ${escapeHtml(p.region)}</span>
           ${roadTag}
@@ -962,12 +1046,13 @@
         <div class="detail-block">
           <div class="detail-label">Assessment Reason</div>
           <div class="detail-text">${escapeHtml(p.reason)}</div>
+          ${urduBlock}
         </div>
 
         <div class="detail-block">
           <div class="detail-label">Source &amp; Checked Time</div>
           <div class="detail-text">
-            <div><strong>Source:</strong> ${escapeHtml(p.source)}</div>
+            <div><strong>Source:</strong> ${sourceHtml}</div>
             <div><strong>Checked:</strong> ${escapeHtml(formatTimeShort(p.checked_at))} (${escapeHtml(p.checked_at)})</div>
           </div>
         </div>
@@ -1030,6 +1115,29 @@
       fitPakistanView(700);
     });
 
+    async function loadAgentActivity() {
+      try {
+        const res = await fetch("/api/activity");
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = data.activity || [];
+        const container = document.getElementById("activity-list");
+        if (!items.length) return;
+        container.innerHTML = items.map((item) => `
+          <div class="activity-item">
+            <div class="activity-top">
+              <span>${escapeHtml(item.agent_name)}</span>
+              <span class="activity-time">${escapeHtml(formatTimeShort(item.created_at))}</span>
+            </div>
+            <div class="activity-action">${escapeHtml(item.action)}</div>
+            <div class="activity-result">${escapeHtml(item.result)}</div>
+          </div>
+        `).join("");
+      } catch (err) {
+        console.warn("Failed to load /api/activity:", err);
+      }
+    }
+
     // Manual refresh button
     document.getElementById("btn-refresh").addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
@@ -1038,13 +1146,14 @@
       try {
         await fetch("/api/refresh", { method: "POST" });
         await loadWatchPoints();
+        await loadAgentActivity();
       } finally {
         btn.disabled = false;
         btn.textContent = "REFRESH";
       }
     });
 
-    // Live PKT Clock + auto-poll /api/points every 60s
+    // Live PKT Clock + auto-poll /api/activity every 20s and /api/points every 60s
     function tickClock() {
       const now = new Date();
       document.getElementById("pkt-clock").textContent = now.toLocaleTimeString("en-PK", {
@@ -1054,6 +1163,7 @@
     }
     tickClock();
     setInterval(tickClock, 1000);
+    setInterval(loadAgentActivity, 20000);
     setInterval(loadWatchPoints, 60000);
   </script>
 </body>
