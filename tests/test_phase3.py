@@ -7,9 +7,12 @@ from agents import (
     compute_severity,
     dedup_incidents,
     geocode_incident_location,
+    inside_pakistan,
     process_incidents_pipeline,
+    sync_usgs_earthquakes,
 )
 from db import get_incidents, init_db, is_article_processed
+from fetch_weather import load_watch_points
 
 
 NOW = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
@@ -155,3 +158,71 @@ def test_national_ticker_rule(tmp_path):
     assert len(rows) == 1
     assert rows[0]["national"] == 1
     assert rows[0]["lat"] is None
+
+
+def test_only_pakistan_watch_points_and_usgs_filter(tmp_path):
+    pts = load_watch_points()
+    assert len(pts) == 93
+    assert all(inside_pakistan(p["lat"], p["lon"], buffer_km=10.0) for p in pts)
+
+    db_file = tmp_path / "usgs_pk.db"
+    init_db(db_file)
+    quakes = [
+        {
+            "usgs_id": "afg1",
+            "mag": 4.8,
+            "place": "51 km SSE of Jurm, Afghanistan",
+            "lat": 36.4207,
+            "lon": 71.0020,
+            "url": "https://earthquake.usgs.gov/earthquakes/eventpage/afg1",
+            "published_at": NOW.isoformat(),
+        },
+        {
+            "usgs_id": "pk1",
+            "mag": 4.2,
+            "place": "15 km N of Quetta, Pakistan",
+            "lat": 30.25,
+            "lon": 67.00,
+            "url": "https://earthquake.usgs.gov/earthquakes/eventpage/pk1",
+            "published_at": NOW.isoformat(),
+        },
+    ]
+    saved = sync_usgs_earthquakes(quakes, db_path=db_file)
+    assert saved == 1
+    rows = get_incidents(include_replay=False, now_iso=NOW.isoformat(), db_path=db_file)
+    assert len(rows) == 1
+    assert "Quetta" in rows[0]["title"]
+
+
+def test_only_pakistan_drops_foreign_news(tmp_path):
+    db_file = tmp_path / "foreign_news.db"
+    init_db(db_file)
+    articles = [
+        {
+            "title": "Flooding hits Tehran suburbs",
+            "url": "https://www.dawn.com/foreign1",
+            "source_name": "Dawn",
+            "published_at": NOW.isoformat(),
+            "summary": "Foreign flood.",
+            "is_replay": False,
+        }
+    ]
+    stats = process_incidents_pipeline(
+        articles,
+        db_path=db_file,
+        classify_fn=lambda items: [
+            {
+                **items[0],
+                "is_incident": True,
+                "country": "other",
+                "category": "weather_hazard",
+                "location_text": "Tehran",
+                "status": "ongoing",
+                "deaths": None,
+                "injured": None,
+            }
+        ],
+    )
+    assert stats["incidents_saved"] == 0
+    assert stats["dropped"] == 1
+

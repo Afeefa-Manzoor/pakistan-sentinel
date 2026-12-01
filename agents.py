@@ -42,6 +42,69 @@ USGS_TTL_DAYS = 7
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 SEVERITY_CONFIG_PATH = Path(__file__).resolve().parent / "config" / "severity.json"
+PAKISTAN_OUTLINE_PATH = Path(__file__).resolve().parent / "static" / "pakistan_outline.geojson"
+_PK_RINGS_CACHE: list[list[tuple[float, float]]] | None = None
+
+
+def _load_pakistan_rings() -> list[list[tuple[float, float]]]:
+    global _PK_RINGS_CACHE
+    if _PK_RINGS_CACHE is not None:
+        return _PK_RINGS_CACHE
+    with PAKISTAN_OUTLINE_PATH.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+    rings: list[list[tuple[float, float]]] = []
+    for feat in data.get("features") or []:
+        geom = feat.get("geometry") or {}
+        gtype = geom.get("type")
+        coords = geom.get("coordinates") or []
+        if gtype == "Polygon" and coords:
+            rings.append([(float(x), float(y)) for x, y in coords[0]])
+        elif gtype == "MultiPolygon":
+            for poly in coords:
+                if poly:
+                    rings.append([(float(x), float(y)) for x, y in poly[0]])
+    _PK_RINGS_CACHE = rings
+    return rings
+
+
+def _point_in_ring(lon: float, lat: float, ring: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _dist_point_to_segment_km(lon: float, lat: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    cos_lat = math.cos(math.radians(lat))
+    kx = 111.32 * cos_lat
+    ky = 110.574
+    px, py = (lon - x1) * kx, (lat - y1) * ky
+    dx, dy = (x2 - x1) * kx, (y2 - y1) * ky
+    seg_len_sq = dx * dx + dy * dy
+    t = max(0.0, min(1.0, (px * dx + py * dy) / seg_len_sq)) if seg_len_sq > 0 else 0.0
+    cx, cy = t * dx, t * dy
+    return math.hypot(px - cx, py - cy)
+
+
+def inside_pakistan(lat: float, lon: float, buffer_km: float = 10.0) -> bool:
+    """Return True if (lat, lon) is inside Pakistan's outline or within buffer_km of its border."""
+    rings = _load_pakistan_rings()
+    for ring in rings:
+        if _point_in_ring(lon, lat, ring):
+            return True
+        if buffer_km > 0:
+            for i in range(len(ring) - 1):
+                x1, y1 = ring[i]
+                x2, y2 = ring[i + 1]
+                if _dist_point_to_segment_km(lon, lat, x1, y1, x2, y2) <= buffer_km:
+                    return True
+    return False
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 ROAD_OR_PM_RE = re.compile(r"\b(?:[MN]-?\d+|PM\s*2\.5|M\d+\.\d+)\b", re.IGNORECASE)
@@ -203,7 +266,8 @@ def classify_headlines_batch(
         "security, health, civic, national_milestone.\n"
         "Allowed status: ongoing, closed, reopened, resolved, unknown.\n"
         "Return ONLY a JSON array of objects with keys:\n"
-        '[{"index": 0, "is_incident": true, "category": "road_traffic", "location_text": "Lahore", '
+        '[{"index": 0, "is_incident": true, "country": "Pakistan|other|unknown", '
+        '"category": "road_traffic", "location_text": "Lahore", '
         '"status": "closed", "deaths": null, "injured": null, "event_time": "ISO string"}]\n\n'
         f"HEADLINES:\n{json.dumps(items_payload, ensure_ascii=False)}"
     )
@@ -225,6 +289,7 @@ def classify_headlines_batch(
             {
                 **art,
                 "is_incident": bool(cls.get("is_incident")),
+                "country": str(cls.get("country") or "unknown").strip().lower(),
                 "category": cat,
                 "location_text": (cls.get("location_text") or "").strip(),
                 "status": str(cls.get("status") or "unknown").strip().lower(),
@@ -294,6 +359,7 @@ def dedup_incidents(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "dedup_key": dedup_key,
                 "title": rep["title"],
+                "country": rep.get("country", "unknown"),
                 "category": rep["category"],
                 "status": rep["status"],
                 "location_text": rep.get("location_text", ""),
@@ -369,7 +435,7 @@ def geocode_incident_location(
             else:
                 save_cached_geocode(loc_lower, None, None, "", db_path=db_path)
 
-    if lat is None or lon is None:
+    if lat is None or lon is None or not inside_pakistan(lat, lon):
         return {"lat": None, "lon": None, "national": True, "nearest_point_id": None}
 
     # Find nearest watch point within 50 km for nearby Conditions telemetry
@@ -502,6 +568,7 @@ def process_incidents_pipeline(
 ) -> dict[str, Any]:
     """Batch-classify, deduplicate, geocode, score severity, brief, check, and store incidents."""
     stats = {"processed": 0, "incidents_saved": 0, "dropped": 0, "failed_batches": 0}
+    drops = {"outside_polygon": 0, "foreign_country": 0, "unknown": 0}
     if not articles:
         return stats
 
@@ -538,15 +605,32 @@ def process_incidents_pipeline(
         )
 
         for item in cls_items:
-            if item.get("is_incident"):
-                classified_incidents.append(item)
-            else:
+            if not item.get("is_incident"):
                 mark_article_processed(
                     item["url"], item["title"], item["source_name"], item["published_at"],
                     "excluded", db_path=db_path,
                 )
+                continue
+            country = str(item.get("country") or "unknown").strip().lower()
+            if country == "other":
+                drops["foreign_country"] += 1
+                stats["dropped"] += 1
+                mark_article_processed(
+                    item["url"], item["title"], item["source_name"], item["published_at"],
+                    "foreign_country", db_path=db_path,
+                )
+                continue
+            classified_incidents.append(item)
 
     if not classified_incidents:
+        total_drops = sum(drops.values())
+        if total_drops:
+            log_agent_activity(
+                "OnlyPakistan",
+                f"Filtered {total_drops}",
+                f"{drops['foreign_country']} foreign news, {drops['unknown']} unknown",
+                db_path=db_path,
+            )
         return stats
 
     deduped = dedup_incidents(classified_incidents)
@@ -557,8 +641,19 @@ def process_incidents_pipeline(
         db_path=db_path,
     )
 
+    geo_kept: list[dict[str, Any]] = []
     for inc in deduped:
         geo = geocode_incident_location(inc["location_text"], watch_points, db_path=db_path)
+        country = str(inc.get("country") or "unknown").strip().lower()
+        if geo["national"] and country != "pakistan":
+            drops["unknown"] += 1
+            stats["dropped"] += 1
+            for src in inc["sources"]:
+                mark_article_processed(
+                    src["url"], src["title"], src["name"], src["published_at"],
+                    "unknown_location", db_path=db_path,
+                )
+            continue
         inc.update(geo)
         inc["severity"] = compute_severity(
             inc["category"],
@@ -568,6 +663,20 @@ def process_incidents_pipeline(
             status=inc["status"],
             config=sev_cfg,
         )
+        geo_kept.append(inc)
+
+    total_drops = sum(drops.values())
+    if total_drops:
+        log_agent_activity(
+            "OnlyPakistan",
+            f"Filtered {total_drops}",
+            f"{drops['outside_polygon']} outside Pakistan, {drops['foreign_country']} foreign news, {drops['unknown']} unknown",
+            db_path=db_path,
+        )
+
+    deduped = geo_kept
+    if not deduped:
+        return stats
 
     try:
         briefings = brief_fn(deduped) if brief_fn is not None else generate_briefing_batch(deduped)
@@ -642,7 +751,11 @@ def sync_usgs_earthquakes(
     expires_iso = (now + timedelta(days=USGS_TTL_DAYS)).replace(microsecond=0).isoformat()
 
     saved = 0
+    outside_drops = 0
     for q in quakes:
+        if not inside_pakistan(q["lat"], q["lon"]):
+            outside_drops += 1
+            continue
         mag = q["mag"]
         sev = compute_severity("earthquake_disaster", None, None, True, mag=mag, config=sev_cfg)
         nearest_id = None
@@ -685,5 +798,29 @@ def sync_usgs_earthquakes(
         )
         saved += 1
 
+    if outside_drops:
+        log_agent_activity(
+            "OnlyPakistan",
+            f"Filtered {outside_drops} USGS quake(s)",
+            f"{outside_drops} outside Pakistan",
+            db_path=db_path,
+        )
     log_agent_activity("USGSFeed", f"Synced {saved} M2.5+ earthquake(s)", "no Gemini used", db_path=db_path)
     return saved
+
+
+def cleanup_outside_pakistan(db_path: Path = DEFAULT_DB_PATH) -> int:
+    """Remove any already-stored incidents/earthquakes whose coordinates lie outside Pakistan."""
+    from db import get_connection
+
+    removed = 0
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, lat, lon FROM incidents WHERE lat IS NOT NULL AND lon IS NOT NULL"
+        ).fetchall()
+        bad_ids = [r["id"] for r in rows if not inside_pakistan(float(r["lat"]), float(r["lon"]))]
+        if bad_ids:
+            placeholders = ",".join("?" for _ in bad_ids)
+            conn.execute(f"DELETE FROM incidents WHERE id IN ({placeholders})", bad_ids)
+            removed = len(bad_ids)
+    return removed
