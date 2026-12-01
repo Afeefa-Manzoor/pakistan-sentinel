@@ -158,6 +158,26 @@ async def lifespan(_app: FastAPI):
         id="weather_and_agents_refresh",
         replace_existing=True,
     )
+
+    if os.getenv("REPLAY", "").strip() == "1":
+        def _retry_pending_replay():
+            pending = load_replay_articles(max_articles=4)
+            if not pending:
+                job = scheduler.get_job("replay_retry")
+                if job:
+                    job.remove()
+                return
+            with _refresh_lock:
+                refresh_news_and_agents()
+
+        scheduler.add_job(
+            _retry_pending_replay,
+            "interval",
+            minutes=5,
+            id="replay_retry",
+            replace_existing=True,
+        )
+
     scheduler.start()
     try:
         yield

@@ -32,6 +32,9 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 MODEL_NAME = "gemini-flash-latest"
+FALLBACK_MODEL_NAME = "gemini-flash-lite-latest"
+RETRY_BACKOFFS = (2, 4, 8, 16, 32)
+PRIMARY_ATTEMPTS = 3
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 MAX_MATCH_DISTANCE_KM = 30.0
 EVENT_TTL_HOURS = 12
@@ -249,14 +252,17 @@ def _make_lookup_tool(db_path: Path, watch_points: list[dict[str, Any]]):
     return lookup_watch_points_and_weather
 
 
-def build_sequential_pipeline(db_path: Path = DEFAULT_DB_PATH) -> SequentialAgent:
-    """Build the 3-agent ADK SequentialAgent pipeline using gemini-flash-latest."""
+def build_sequential_pipeline(
+    db_path: Path = DEFAULT_DB_PATH,
+    model_name: str = MODEL_NAME,
+) -> SequentialAgent:
+    """Build the 3-agent ADK SequentialAgent pipeline using the given Gemini model."""
     watch_points = load_watch_points()
     lookup_tool = _make_lookup_tool(db_path, watch_points)
 
     parser_agent = LlmAgent(
         name="ParserAgent",
-        model=MODEL_NAME,
+        model=model_name,
         instruction=(
             "You are ParserAgent for Sentinel PK. Given a Pakistani news item (title, summary, source_name, "
             "source_url, published_at), decide if it is a real-time transport, road, motorway, mountain pass, "
@@ -277,7 +283,7 @@ def build_sequential_pipeline(db_path: Path = DEFAULT_DB_PATH) -> SequentialAgen
 
     verifier_agent = LlmAgent(
         name="VerifierAgent",
-        model=MODEL_NAME,
+        model=model_name,
         tools=[lookup_tool],
         instruction=(
             "You are VerifierAgent. Read parsed_json from state:\n"
@@ -300,7 +306,7 @@ def build_sequential_pipeline(db_path: Path = DEFAULT_DB_PATH) -> SequentialAgen
 
     briefing_agent = LlmAgent(
         name="BriefingAgent",
-        model=MODEL_NAME,
+        model=model_name,
         instruction=(
             "You are BriefingAgent. Read verified_json from state:\n"
             "{verified_json}\n\n"
@@ -344,20 +350,60 @@ async def _run_article_async(
     return dict(final.state) if final else {}
 
 
+async def _run_with_retry_async(
+    article: dict[str, Any],
+    primary_runner: Any,
+    get_fallback_runner: Callable[[], Any],
+    run_fn: Callable[[Any, dict[str, Any]], Any] = _run_article_async,
+    sleep_fn: Callable[[float], Any] = asyncio.sleep,
+    backoffs: tuple[int, ...] = RETRY_BACKOFFS,
+) -> dict[str, Any]:
+    """Retry up to 5 times with exponential backoff; fall back to lite model after 3 failures."""
+    last_exc: Exception | None = None
+    for attempt, delay in enumerate(backoffs, start=1):
+        runner = primary_runner if attempt <= PRIMARY_ATTEMPTS else get_fallback_runner()
+        try:
+            return await run_fn(runner, article)
+        except Exception as exc:
+            last_exc = exc
+            model_used = MODEL_NAME if attempt <= PRIMARY_ATTEMPTS else FALLBACK_MODEL_NAME
+            logger.warning(
+                "Attempt %d/%d (%s) failed for '%s': %s",
+                attempt,
+                len(backoffs),
+                model_used,
+                article["title"][:50],
+                exc,
+            )
+            if attempt < len(backoffs):
+                await sleep_fn(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
 def process_articles_with_agents(
     articles: list[dict[str, Any]],
     max_articles: int = 10,
     db_path: Path = DEFAULT_DB_PATH,
+    run_fn: Callable[[Any, dict[str, Any]], Any] = _run_article_async,
+    sleep_fn: Callable[[float], Any] = asyncio.sleep,
 ) -> dict[str, Any]:
     """Run the 3-agent ADK pipeline on up to max_articles and persist verified events."""
     batch = articles[:max_articles]
     if not batch:
-        return {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0}
+        return {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0, "failed": 0}
 
-    pipeline = build_sequential_pipeline(db_path=db_path)
-    runner = InMemoryRunner(agent=pipeline, app_name="sentinel_pk")
+    primary_pipeline = build_sequential_pipeline(db_path=db_path, model_name=MODEL_NAME)
+    primary_runner = InMemoryRunner(agent=primary_pipeline, app_name="sentinel_pk")
+    fallback_runner_box: list[Any] = []
 
-    stats = {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0}
+    def get_fallback_runner():
+        if not fallback_runner_box:
+            fb_pipeline = build_sequential_pipeline(db_path=db_path, model_name=FALLBACK_MODEL_NAME)
+            fallback_runner_box.append(InMemoryRunner(agent=fb_pipeline, app_name="sentinel_pk"))
+        return fallback_runner_box[0]
+
+    stats = {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0, "failed": 0}
     now = datetime.now(timezone.utc)
     now_iso = now.replace(microsecond=0).isoformat()
     expires_iso = (now + timedelta(hours=EVENT_TTL_HOURS)).replace(microsecond=0).isoformat()
@@ -367,17 +413,17 @@ def process_articles_with_agents(
             stats["processed"] += 1
             title_short = article["title"][:70]
             try:
-                try:
-                    state = await _run_article_async(runner, article)
-                except Exception as first_exc:
-                    if "503" in str(first_exc) or "UNAVAILABLE" in str(first_exc):
-                        await asyncio.sleep(3)
-                        state = await _run_article_async(runner, article)
-                    else:
-                        raise
+                state = await _run_with_retry_async(
+                    article,
+                    primary_runner,
+                    get_fallback_runner,
+                    run_fn=run_fn,
+                    sleep_fn=sleep_fn,
+                )
             except Exception as exc:
-                logger.warning("ADK pipeline failed for '%s': %s", title_short, exc)
-                log_agent_activity("Pipeline", f"Process: {title_short}", f"error: {exc}", db_path=db_path)
+                stats["failed"] += 1
+                logger.warning("ADK pipeline failed after retries for '%s': %s", title_short, exc)
+                log_agent_activity("Pipeline", f"Process: {title_short}", f"failed (will retry): {exc}", db_path=db_path)
                 continue
 
             parsed = parse_json_block(state.get("parsed_json"))

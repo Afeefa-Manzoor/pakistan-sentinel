@@ -2,10 +2,12 @@
 
 from datetime import datetime, timedelta, timezone
 
-from agents import check_briefing_card, match_event_to_points
+from agents import check_briefing_card, match_event_to_points, process_articles_with_agents
 from db import (
     get_active_events,
+    get_recent_activity,
     init_db,
+    is_article_processed,
     save_event,
     upsert_points,
 )
@@ -212,3 +214,50 @@ def test_event_expiry_and_reopened_clearing(tmp_path):
     assert len(active) == 1
     assert active[0]["point_id"] == "hwy_m4_gojra"
     assert active[0]["is_replay"] == 1
+
+
+def test_failed_gemini_calls_not_marked_processed_and_fallback_used(tmp_path):
+    db_file = tmp_path / "retry_test.db"
+    init_db(db_file)
+    upsert_points(_sample_watch_points(), db_path=db_file)
+
+    article = {
+        "title": "Dense fog closes M-2 at Kot Momin",
+        "url": "https://www.dawn.com/news/retry-case",
+        "source_name": "Dawn",
+        "published_at": NOW.isoformat(),
+        "summary": "Dense fog closed M-2 near Kot Momin.",
+        "is_replay": True,
+    }
+
+    models_seen = []
+    sleeps = []
+
+    async def always_503(runner, _art):
+        models_seen.append(runner.agent.sub_agents[0].model)
+        raise RuntimeError("503 UNAVAILABLE")
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+
+    stats = process_articles_with_agents(
+        [article],
+        db_path=db_file,
+        run_fn=always_503,
+        sleep_fn=fake_sleep,
+    )
+
+    assert stats["failed"] == 1
+    assert stats["events_saved"] == 0
+    assert models_seen == [
+        "gemini-flash-latest",
+        "gemini-flash-latest",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+        "gemini-flash-lite-latest",
+    ]
+    assert sleeps == [2, 4, 8, 16]
+    assert not is_article_processed(article["url"], db_path=db_file)
+    activity = get_recent_activity(limit=5, db_path=db_file)
+    assert any("failed (will retry)" in a["result"] for a in activity)
+
