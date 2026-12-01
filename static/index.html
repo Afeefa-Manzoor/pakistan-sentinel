@@ -3,743 +3,335 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sentinel PK — Live Pakistan Situation Map</title>
+  <title>Sentinel PK — Nationwide Pakistan Incident Desk</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <style>
     :root {
       --bg: #05080f;
-      --panel: rgba(9, 14, 24, 0.88);
+      --panel: rgba(9, 14, 24, 0.90);
       --panel-border: rgba(56, 189, 248, 0.22);
       --text: #e2e8f0;
       --muted: #7c8da6;
       --cyan: #38bdf8;
+      --critical: #ef4444;
+      --serious: #f97316;
+      --notable: #eab308;
+      --info: #3b82f6;
       --green: #22c55e;
       --amber: #f59e0b;
-      --red: #ef4444;
       --grey: #64748b;
       --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
 
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font-sans);
-    }
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; background: #060a12; }
 
-    #map {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      background: #060a12;
-    }
-
-    /* Subtle tactical scanline overlay */
     .hud-grid-overlay {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
+      position: fixed; inset: 0; pointer-events: none; z-index: 2;
       background:
         linear-gradient(rgba(56, 189, 248, 0.02) 1px, transparent 1px),
         linear-gradient(90deg, rgba(56, 189, 248, 0.02) 1px, transparent 1px);
       background-size: 48px 48px;
-      z-index: 2;
     }
 
     .hud-panel {
       background: var(--panel);
       border: 1px solid var(--panel-border);
       backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
       border-radius: 6px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
     }
 
     /* Top Bar */
     .topbar {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      right: 12px;
-      height: 52px;
-      z-index: 10;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 16px;
-      gap: 16px;
+      position: fixed; top: 10px; left: 10px; right: 10px; height: 50px; z-index: 12;
+      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 12px;
     }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      white-space: nowrap;
-    }
-
+    .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
     .live-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 4px 10px;
-      border-radius: 4px;
-      background: rgba(239, 68, 68, 0.14);
-      border: 1px solid rgba(239, 68, 68, 0.45);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      color: #fca5a5;
+      display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 4px;
+      background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #fca5a5;
     }
-
+    .live-pill.replay-active {
+      background: rgba(139, 92, 246, 0.18); border-color: rgba(167, 139, 250, 0.55); color: #ddd6fe;
+    }
     .live-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--red);
-      box-shadow: 0 0 8px var(--red);
-      animation: pulse-live 1.6s ease-in-out infinite;
+      width: 8px; height: 8px; border-radius: 50%; background: var(--critical);
+      box-shadow: 0 0 8px var(--critical); animation: pulse-live 1.6s ease-in-out infinite;
     }
+    .live-pill.replay-active .live-dot { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
 
-    .brand-title {
-      font-family: var(--font-mono);
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      color: var(--cyan);
-    }
+    .brand-title { font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan); }
+    .brand-sub { font-size: 10px; color: var(--muted); text-transform: uppercase; }
 
-    .brand-sub {
-      font-size: 11px;
-      color: var(--muted);
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-    }
-
-    .status-strip {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-    }
-
+    .status-strip { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; }
     .stat-chip {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 8px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 4px;
+      background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08);
     }
+    .stat-swatch { width: 8px; height: 8px; border-radius: 50%; }
 
-    .stat-swatch {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-    }
-
-    .clock-group {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
-    .clock-value {
-      color: var(--text);
-      font-weight: 600;
-    }
+    .clock-group { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .clock-value { color: var(--text); font-weight: 600; }
 
     .btn-hud {
-      background: rgba(56, 189, 248, 0.12);
-      color: var(--cyan);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      border-radius: 4px;
-      padding: 5px 10px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
+      background: rgba(56, 189, 248, 0.12); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 4px; padding: 4px 9px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
       cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
     }
+    .btn-hud:hover { background: rgba(56, 189, 248, 0.24); }
+    .btn-hud.active { background: rgba(139, 92, 246, 0.28); border-color: #a78bfa; color: #ede9fe; }
+    .btn-hud:disabled { opacity: 0.5; cursor: wait; }
 
-    .btn-hud:hover {
-      background: rgba(56, 189, 248, 0.24);
-      border-color: var(--cyan);
+    /* National Ticker */
+    .national-ticker {
+      position: fixed; top: 66px; left: 10px; right: 10px; height: 32px; z-index: 11;
+      display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px; overflow: hidden;
     }
-
-    .btn-hud:disabled {
-      opacity: 0.5;
-      cursor: wait;
+    .ticker-label {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+      color: var(--info); background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.35);
+      padding: 2px 7px; border-radius: 3px; flex-shrink: 0;
     }
+    .ticker-items { display: flex; gap: 18px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+    .ticker-item { cursor: pointer; color: var(--text); font-size: 12px; }
+    .ticker-item:hover { color: var(--cyan); text-decoration: underline; }
 
-    /* Left Rail: Layer Toggles + Legend */
+    /* Left Rail */
     .left-rail {
-      position: fixed;
-      top: 76px;
-      left: 12px;
-      width: 248px;
-      z-index: 10;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      position: fixed; top: 106px; left: 10px; bottom: 10px; width: 262px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: thin;
     }
-
-    .section-card {
-      padding: 12px 14px;
-    }
-
+    .section-card { padding: 10px 12px; }
     .section-header {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--cyan);
-      margin-bottom: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .toggle-list {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em;
+      text-transform: uppercase; color: var(--cyan); margin-bottom: 8px;
+      display: flex; align-items: center; justify-content: space-between;
     }
 
     .toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 13px;
-      cursor: pointer;
-      padding: 4px 6px;
-      border-radius: 4px;
-      transition: background 0.15s ease;
+      display: flex; align-items: center; justify-content: space-between; font-size: 12.5px;
+      cursor: pointer; padding: 3px 4px; border-radius: 4px;
+    }
+    .toggle-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .toggle-left { display: flex; align-items: center; gap: 7px; }
+    .toggle-row input { accent-color: var(--cyan); cursor: pointer; }
+    .toggle-count { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+    .filter-select {
+      width: 100%; background: rgba(5, 8, 15, 0.85); color: var(--text);
+      border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 4px;
+      padding: 5px 7px; font-size: 12px; margin-bottom: 6px;
     }
 
-    .toggle-row:hover {
-      background: rgba(255, 255, 255, 0.04);
-    }
+    .legend-list { display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
+    .legend-item { display: flex; align-items: center; gap: 8px; }
+    .legend-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
 
-    .toggle-left {
-      display: flex;
-      align-items: center;
-      gap: 8px;
+    .health-list { display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
+    .health-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 4px 6px; border-radius: 4px; background: rgba(5, 8, 15, 0.55);
     }
+    .health-badge { font-family: var(--font-mono); font-size: 9.5px; padding: 1px 5px; border-radius: 3px; }
+    .health-ok { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+    .health-stale { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+    .health-error { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
 
-    .toggle-row input[type="checkbox"] {
-      accent-color: var(--cyan);
-      width: 14px;
-      height: 14px;
-      cursor: pointer;
-    }
-
-    .toggle-count {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    .legend-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      font-size: 12px;
-    }
-
-    .legend-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 9px;
-      line-height: 1.35;
-    }
-
-    .legend-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      margin-top: 3px;
-      flex-shrink: 0;
-    }
-
-    .legend-title {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 700;
-    }
-
-    .legend-desc {
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    /* Right Rail: Selected Point Card + Agent Activity */
+    /* Right Rail */
     .right-rail {
-      position: fixed;
-      top: 76px;
-      right: 12px;
-      bottom: 12px;
-      width: 330px;
-      z-index: 10;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      pointer-events: none;
+      position: fixed; top: 106px; right: 10px; bottom: 10px; width: 348px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px;
     }
+    .detail-card { padding: 12px; max-height: 46%; overflow-y: auto; }
+    .feed-panel { padding: 10px 12px; flex: 1; display: flex; flex-direction: column; min-height: 140px; overflow: hidden; }
+    .activity-panel { padding: 10px 12px; height: 170px; display: flex; flex-direction: column; overflow: hidden; }
 
-    .right-rail > * {
-      pointer-events: auto;
-    }
-
-    .detail-card {
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .detail-empty {
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    .detail-title-row {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .detail-name {
-      font-size: 15px;
-      font-weight: 700;
-      color: #f8fafc;
-      line-height: 1.25;
-    }
-
+    .detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .detail-name { font-size: 14px; font-weight: 700; color: #f8fafc; line-height: 1.25; }
     .status-badge {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      padding: 3px 8px;
-      border-radius: 4px;
-      flex-shrink: 0;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase;
+      padding: 3px 7px; border-radius: 4px; flex-shrink: 0;
     }
+    .sev-critical { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
+    .sev-serious { background: rgba(249, 115, 22, 0.2); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.5); }
+    .sev-notable { background: rgba(234, 179, 8, 0.18); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.45); }
+    .sev-info { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.45); }
 
-    .badge-green { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); }
-    .badge-amber { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45); }
-    .badge-red   { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
-    .badge-grey  { background: rgba(100, 116, 139, 0.2); color: #cbd5e1; border: 1px solid rgba(100, 116, 139, 0.45); }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 8px; }
+    .meta-tag { padding: 2px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .meta-tag.replay { color: #ddd6fe; border-color: rgba(167, 139, 250, 0.5); background: rgba(139, 92, 246, 0.18); font-weight: 700; }
+    .meta-tag.confirmed { color: #86efac; border-color: rgba(34, 197, 94, 0.45); }
+    .meta-tag.single { color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
 
-    .detail-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--muted);
+    .detail-block { background: rgba(5, 8, 15, 0.65); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 4px; padding: 8px 9px; margin-bottom: 7px; font-size: 12px; line-height: 1.45; }
+    .detail-label { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+    .urdu-text { direction: rtl; text-align: right; font-size: 13px; line-height: 1.65; color: #f1f5f9; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, 0.08); }
+    .source-link { color: var(--cyan); text-decoration: none; display: block; margin-top: 2px; font-size: 11.5px; }
+    .source-link:hover { text-decoration: underline; }
+
+    .scroll-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+    .feed-item {
+      background: rgba(5, 8, 15, 0.65); border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 4px; padding: 7px 9px; cursor: pointer; font-size: 12px;
     }
+    .feed-item:hover { border-color: rgba(56, 189, 248, 0.45); }
+    .feed-top { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+    .feed-title { color: #f1f5f9; font-weight: 600; line-height: 1.3; }
 
-    .meta-tag {
-      padding: 2px 6px;
-      border-radius: 3px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+    /* Incident Markers (Primary, large, icon + solid/hollow ring) */
+    .incident-marker {
+      width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      font-size: 13px; cursor: pointer; transition: transform 0.15s ease; color: #fff; font-weight: 700;
     }
+    .incident-marker:hover { transform: scale(1.22); z-index: 5; }
+    .incident-marker.confirmed { border: 2.5px solid #ffffff; box-shadow: 0 0 12px rgba(255, 255, 255, 0.45); }
+    .incident-marker.single { border: 2px dashed rgba(255, 255, 255, 0.85); opacity: 0.92; }
+    .incident-marker.sev-bg-critical { background: rgba(239, 68, 68, 0.92); box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
+    .incident-marker.sev-bg-serious { background: rgba(249, 115, 22, 0.92); box-shadow: 0 0 12px rgba(249, 115, 22, 0.75); }
+    .incident-marker.sev-bg-notable { background: rgba(234, 179, 8, 0.90); color: #05080f; }
+    .incident-marker.sev-bg-info { background: rgba(59, 130, 246, 0.90); }
 
-    .meta-tag.verify {
-      color: #fcd34d;
-      border-color: rgba(245, 158, 11, 0.35);
-      background: rgba(245, 158, 11, 0.08);
+    /* Conditions Markers (Secondary: small, semi-transparent, OFF by default) */
+    .cond-marker {
+      width: 8px; height: 8px; border-radius: 50%; opacity: 0.48; cursor: pointer;
+      border: 1px solid rgba(5, 8, 15, 0.7);
     }
+    .cond-green { background: var(--green); }
+    .cond-amber { background: var(--amber); }
+    .cond-grey { background: var(--grey); }
 
-    .detail-block {
-      background: rgba(5, 8, 15, 0.65);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 4px;
-      padding: 9px 10px;
-    }
-
-    .detail-label {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-
-    .detail-text {
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: var(--text);
-    }
-
-    .metrics-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-    }
-
-    .metric-box {
-      background: rgba(5, 8, 15, 0.65);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 4px;
-      padding: 6px 8px;
-    }
-
-    .metric-val {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 600;
-      color: #f1f5f9;
-    }
-
-    /* Agent Activity Panel */
-    .agent-panel {
-      padding: 12px 14px;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      min-height: 160px;
-    }
-
-    .agent-empty {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      text-align: center;
-      gap: 8px;
-      border: 1px dashed rgba(56, 189, 248, 0.22);
-      border-radius: 4px;
-      padding: 16px;
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    .agent-pill {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      padding: 2px 7px;
-      border-radius: 3px;
-      background: rgba(56, 189, 248, 0.1);
-      color: var(--cyan);
-      border: 1px solid rgba(56, 189, 248, 0.25);
-    }
-
-    .meta-tag.replay {
-      color: #c4b5fd;
-      border-color: rgba(167, 139, 250, 0.45);
-      background: rgba(139, 92, 246, 0.14);
-      font-weight: 700;
-    }
-
-    .urdu-text {
-      direction: rtl;
-      text-align: right;
-      font-size: 13.5px;
-      line-height: 1.65;
-      color: #f1f5f9;
-      margin-top: 6px;
-      padding-top: 6px;
-      border-top: 1px dashed rgba(255, 255, 255, 0.08);
-    }
-
-    .source-link {
-      color: var(--cyan);
-      text-decoration: none;
-      word-break: break-word;
-    }
-
-    .source-link:hover {
-      text-decoration: underline;
-    }
-
-    .activity-list {
-      flex: 1;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      max-height: 280px;
-      padding-right: 2px;
-    }
-
-    .activity-item {
-      background: rgba(5, 8, 15, 0.68);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 4px;
-      padding: 7px 9px;
-      font-size: 11.5px;
-      line-height: 1.4;
-    }
-
-    .activity-top {
-      display: flex;
-      justify-content: space-between;
-      gap: 6px;
-      font-family: var(--font-mono);
-      font-size: 10px;
-      color: var(--cyan);
-      margin-bottom: 2px;
-    }
-
-    .activity-time {
-      color: var(--muted);
-    }
-
-    .activity-action {
-      color: var(--text);
-      font-weight: 600;
-    }
-
-    .activity-result {
-      color: var(--muted);
-    }
-
-    /* Custom CSS Map Markers */
-    .sentinel-marker {
-      width: 14px;
-      height: 14px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-    }
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      border: 1.5px solid rgba(5, 8, 15, 0.9);
-      transition: transform 0.15s ease;
-      position: relative;
-    }
-
-    .sentinel-marker:hover .dot,
-    .sentinel-marker.selected .dot {
-      transform: scale(1.45);
-      border-color: #ffffff;
-    }
-
-    .dot.type-airport {
-      width: 12px;
-      height: 12px;
-      border-radius: 3px;
-      transform: rotate(45deg);
-    }
-
-    .sentinel-marker:hover .dot.type-airport,
-    .sentinel-marker.selected .dot.type-airport {
-      transform: rotate(45deg) scale(1.35);
-    }
-
-    .dot.green {
-      background: var(--green);
-      box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
-    }
-
-    .dot.amber {
-      background: var(--amber);
-      box-shadow: 0 0 10px rgba(245, 158, 11, 0.85), 0 0 18px rgba(245, 158, 11, 0.45);
-      animation: glow-amber 2.4s ease-in-out infinite;
-    }
-
-    .dot.red {
-      background: var(--red);
-      box-shadow: 0 0 12px rgba(239, 68, 68, 0.95);
-    }
-
-    .dot.red::after {
-      content: "";
-      position: absolute;
-      inset: -5px;
-      border-radius: 50%;
-      border: 2px solid rgba(239, 68, 68, 0.8);
-      animation: pulse-red 1.5s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
-    }
-
-    .dot.grey {
-      background: var(--grey);
-      box-shadow: none;
-      opacity: 0.8;
-    }
-
-    @keyframes pulse-live {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.85); }
-    }
-
-    @keyframes glow-amber {
-      0%, 100% {
-        box-shadow: 0 0 8px rgba(245, 158, 11, 0.7), 0 0 16px rgba(245, 158, 11, 0.35);
-      }
-      50% {
-        box-shadow: 0 0 13px rgba(245, 158, 11, 0.95), 0 0 24px rgba(245, 158, 11, 0.6);
-      }
-    }
-
-    @keyframes pulse-red {
-      0% { transform: scale(0.8); opacity: 0.95; }
-      100% { transform: scale(2.4); opacity: 0; }
-    }
-
-    /* MapLibre controls tweak for dark HUD */
-    .maplibregl-ctrl-bottom-left,
-    .maplibregl-ctrl-bottom-right {
-      z-index: 5;
-    }
-
-    .maplibregl-ctrl-group {
-      background: var(--panel) !important;
-      border: 1px solid var(--panel-border) !important;
-    }
-
-    .maplibregl-ctrl-group button span {
-      filter: invert(0.9);
-    }
+    @keyframes pulse-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .maplibregl-ctrl-group { background: var(--panel) !important; border: 1px solid var(--panel-border) !important; }
+    .maplibregl-ctrl-group button span { filter: invert(0.9); }
   </style>
 </head>
 <body>
   <div id="map"></div>
   <div class="hud-grid-overlay"></div>
 
-  <!-- Top HUD Bar -->
+  <!-- Top Bar -->
   <header class="topbar hud-panel">
     <div class="brand">
-      <div class="live-pill">
+      <div id="mode-pill" class="live-pill">
         <span class="live-dot"></span>
-        <span>LIVE &bull; PAKISTAN</span>
+        <span id="mode-text">LIVE &bull; PAKISTAN</span>
       </div>
       <div>
         <div class="brand-title">SENTINEL PK</div>
-        <div class="brand-sub" id="season-label">WINTER PROFILE &bull; WATCH GRID</div>
+        <div class="brand-sub">NATIONWIDE INCIDENT DESK</div>
       </div>
     </div>
 
     <div class="status-strip">
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--green);"></span><span id="count-green">0</span> GREEN</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--amber);"></span><span id="count-amber">0</span> AMBER</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--red);"></span><span id="count-red">0</span> RED</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--grey);"></span><span id="count-grey">0</span> GREY</div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--critical);"></span><span id="cnt-critical">0</span> CRITICAL</div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--serious);"></span><span id="cnt-serious">0</span> SERIOUS</div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--notable);"></span><span id="cnt-notable">0</span> NOTABLE</div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--info);"></span><span id="cnt-info">0</span> INFO</div>
     </div>
 
     <div class="clock-group">
       <div>PKT <span class="clock-value" id="pkt-clock">--:--:--</span></div>
-      <div>UPDATED <span class="clock-value" id="last-updated">--</span></div>
+      <div>Last checked <span class="clock-value" id="last-checked">--:--</span></div>
+      <button class="btn-hud" id="btn-replay" type="button">REPLAY DEMO: OFF</button>
       <button class="btn-hud" id="btn-reset-view" type="button">PAKISTAN VIEW</button>
       <button class="btn-hud" id="btn-refresh" type="button">REFRESH</button>
     </div>
   </header>
 
-  <!-- Left Rail: Layers & Legend -->
+  <!-- National Ticker -->
+  <div class="national-ticker hud-panel">
+    <span class="ticker-label">NATIONAL</span>
+    <div class="ticker-items" id="national-ticker">
+      <span style="color: var(--muted);">No nationwide (unlocalized) incidents right now.</span>
+    </div>
+  </div>
+
+  <!-- Left Rail -->
   <aside class="left-rail">
     <section class="section-card hud-panel">
-      <div class="section-header">
-        <span>Watch Layers</span>
-        <span id="total-visible">--</span>
-      </div>
-      <div class="toggle-list">
-        <label class="toggle-row">
-          <span class="toggle-left"><input type="checkbox" data-layer="city" checked /> Cities (Divisional HQs)</span>
-          <span class="toggle-count" id="layer-count-city">0</span>
-        </label>
-        <label class="toggle-row">
-          <span class="toggle-left"><input type="checkbox" data-layer="highway" checked /> Highways (M-1..M-11, N-5)</span>
-          <span class="toggle-count" id="layer-count-highway">0</span>
-        </label>
-        <label class="toggle-row">
-          <span class="toggle-left"><input type="checkbox" data-layer="mountain" checked /> Mountain routes</span>
-          <span class="toggle-count" id="layer-count-mountain">0</span>
-        </label>
-        <label class="toggle-row">
-          <span class="toggle-left"><input type="checkbox" data-layer="airport" checked /> Airports</span>
-          <span class="toggle-count" id="layer-count-airport">0</span>
-        </label>
+      <div class="section-header"><span>Layers &amp; Filters</span></div>
+      <label class="toggle-row">
+        <span class="toggle-left"><input type="checkbox" id="toggle-incidents" checked /> Incidents</span>
+        <span class="toggle-count" id="layer-cnt-incidents">0</span>
+      </label>
+      <label class="toggle-row" style="margin-bottom: 8px;">
+        <span class="toggle-left"><input type="checkbox" id="toggle-conditions" /> Conditions (Watch Points)</span>
+        <span class="toggle-count" id="layer-cnt-conditions">0</span>
+      </label>
+
+      <select id="filter-category" class="filter-select">
+        <option value="all">All Categories</option>
+        <option value="weather_hazard">Weather Hazard</option>
+        <option value="road_traffic">Road &amp; Traffic</option>
+        <option value="earthquake_disaster">Earthquake / Disaster</option>
+        <option value="accident_fire">Accident / Fire</option>
+        <option value="security">Security / Public Safety</option>
+        <option value="health">Health Alert</option>
+        <option value="civic">Civic</option>
+        <option value="national_milestone">National Milestone</option>
+      </select>
+
+      <select id="filter-severity" class="filter-select" style="margin-bottom: 0;">
+        <option value="all">All Severities</option>
+        <option value="critical">Critical</option>
+        <option value="serious">Serious</option>
+        <option value="notable">Notable</option>
+        <option value="info">Info / Milestone</option>
+      </select>
+    </section>
+
+    <section class="section-card hud-panel">
+      <div class="section-header"><span>Legend</span></div>
+      <div class="legend-list">
+        <div class="legend-item"><span class="legend-dot" style="background: var(--critical);"></span> Critical (mass casualty / M5.5+)</div>
+        <div class="legend-item"><span class="legend-dot" style="background: var(--serious);"></span> Serious (casualties / corroborated)</div>
+        <div class="legend-item"><span class="legend-dot" style="background: var(--notable);"></span> Notable (single source / civic)</div>
+        <div class="legend-item"><span class="legend-dot" style="background: var(--info);"></span> Info / National Milestone</div>
+        <div class="legend-item"><span class="legend-dot" style="border: 2px solid #fff;"></span> Solid ring = Confirmed (2+ outlets / USGS)</div>
+        <div class="legend-item"><span class="legend-dot" style="border: 2px dashed #fff;"></span> Hollow ring = Single source</div>
       </div>
     </section>
 
     <section class="section-card hud-panel">
-      <div class="section-header">
-        <span>Status Legend</span>
-        <span>RULE ENGINE</span>
-      </div>
-      <div class="legend-list">
-        <div class="legend-item">
-          <span class="legend-dot" style="background: var(--green); box-shadow: 0 0 6px rgba(34,197,94,0.6);"></span>
-          <div>
-            <div class="legend-title" style="color: #86efac;">GREEN &mdash; Normal</div>
-            <div class="legend-desc">Normal for region &amp; winter season</div>
-          </div>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot" style="background: var(--amber); box-shadow: 0 0 9px rgba(245,158,11,0.85);"></span>
-          <div>
-            <div class="legend-title" style="color: #fcd34d;">AMBER &mdash; Worsening / Warning</div>
-            <div class="legend-desc">Weather or smog threshold exceeded (weather caps here)</div>
-          </div>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot" style="background: var(--red); box-shadow: 0 0 10px rgba(239,68,68,0.9);"></span>
-          <div>
-            <div class="legend-title" style="color: #fca5a5;">RED &mdash; Confirmed Disruption</div>
-            <div class="legend-desc">Closure/hazard backed by cited news or official source</div>
-          </div>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot" style="background: var(--grey);"></span>
-          <div>
-            <div class="legend-title" style="color: #cbd5e1;">GREY &mdash; No Data / Stale</div>
-            <div class="legend-desc">Missing or outdated observation</div>
-          </div>
-        </div>
+      <div class="section-header"><span>Source Health</span></div>
+      <div class="health-list" id="source-health-list">
+        <div style="color: var(--muted);">Loading feed status...</div>
       </div>
     </section>
   </aside>
 
-  <!-- Right Rail: Detail Card + Empty Agent Activity Panel -->
+  <!-- Right Rail -->
   <aside class="right-rail">
-    <section class="detail-card hud-panel" id="detail-card">
-      <div class="section-header" style="margin-bottom: 2px;">
-        <span>Watch Point Telemetry</span>
-        <span id="detail-profile-pill" class="agent-pill">STANDBY</span>
+    <section class="detail-card hud-panel">
+      <div class="section-header">
+        <span>Incident &amp; Telemetry Card</span>
+        <span id="detail-pill" style="color: var(--muted);">STANDBY</span>
       </div>
-      <div id="detail-body" class="detail-empty">
-        Click any watch point dot on the Pakistan map to inspect live weather telemetry, status reason, and data source.
+      <div id="detail-body" style="font-size: 12px; color: var(--muted);">
+        Click any incident marker or feed item to inspect English/Urdu summary, sources, and nearby Conditions telemetry.
       </div>
     </section>
 
-    <section class="agent-panel hud-panel">
+    <section class="feed-panel hud-panel">
+      <div class="section-header">
+        <span>Latest Incidents</span>
+        <span id="feed-count">0</span>
+      </div>
+      <div class="scroll-list" id="incident-feed"></div>
+    </section>
+
+    <section class="activity-panel hud-panel">
       <div class="section-header">
         <span>Agent Activity</span>
-        <span id="agent-mode-pill" class="agent-pill">ADK PIPELINE</span>
+        <span>LIVE LOG</span>
       </div>
-      <div id="activity-list" class="activity-list">
-        <div class="agent-empty">
-          <div style="color: var(--text); font-weight: 600;">Waiting for Agent Cycle</div>
-          <div>Parser, Verifier, Briefing &amp; Checker steps will appear here every 15 minutes.</div>
-        </div>
-      </div>
+      <div class="scroll-list" id="activity-list"></div>
     </section>
   </aside>
 
@@ -748,52 +340,50 @@
     const PAKISTAN_FIT_BOUNDS = [[60.87, 23.69], [77.84, 37.14]];
     const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
     const FALLBACK_HUD_STYLE = {
-      version: 8,
-      sources: {},
-      layers: [
-        {
-          id: "hud-bg",
-          type: "background",
-          paint: { "background-color": "#060a12" }
-        }
-      ]
+      version: 8, sources: {},
+      layers: [{ id: "hud-bg", type: "background", paint: { "background-color": "#060a12" } }]
+    };
+
+    const CATEGORY_ICONS = {
+      weather_hazard: "\u26C8",
+      road_traffic: "\u26D4",
+      earthquake_disaster: "\u3030",
+      accident_fire: "\uD83D\uDD25",
+      security: "\u26A0",
+      health: "\u2695",
+      civic: "\uD83C\uDFDB",
+      national_milestone: "\u2B50",
     };
 
     const state = {
-      features: [],
-      markers: [],
-      selectedId: null,
+      incidents: [],
+      national: [],
+      conditions: [],
+      incidentMarkers: [],
+      conditionMarkers: [],
+      showIncidents: true,
+      showConditions: false,
+      replayMode: false,
+      categoryFilter: "all",
+      severityFilter: "all",
       outlineLoaded: false,
-      visibleLayers: {
-        city: true,
-        highway: true,
-        mountain: true,
-        airport: true,
-      },
     };
 
     function getPakistanFitPadding() {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      if (w < 960) {
-        return { top: 72, bottom: 24, left: 24, right: 24 };
-      }
+      const w = window.innerWidth, h = window.innerHeight;
+      if (w < 960) return { top: 104, bottom: 24, left: 24, right: 24 };
       return {
-        top: Math.min(82, Math.round(h * 0.12)),
+        top: Math.min(112, Math.round(h * 0.16)),
         bottom: 24,
-        left: Math.min(272, Math.round(w * 0.22)),
-        right: Math.min(352, Math.round(w * 0.28)),
+        left: Math.min(284, Math.round(w * 0.22)),
+        right: Math.min(368, Math.round(w * 0.28)),
       };
     }
 
     function fitPakistanView(duration = 700) {
-      map.fitBounds(PAKISTAN_FIT_BOUNDS, {
-        padding: getPakistanFitPadding(),
-        duration,
-      });
+      map.fitBounds(PAKISTAN_FIT_BOUNDS, { padding: getPakistanFitPadding(), duration });
     }
 
-    // Keyless OpenFreeMap Dark vector basemap (MIT style + ODbL OpenStreetMap data)
     const map = new maplibregl.Map({
       container: "map",
       style: OPENFREEMAP_DARK_STYLE,
@@ -806,20 +396,13 @@
       attributionControl: false,
     });
 
-    map.addControl(
-      new maplibregl.AttributionControl({
-        compact: false,
-        customAttribution: "Weather: Open-Meteo",
-      }),
-      "bottom-right"
-    );
+    map.addControl(new maplibregl.AttributionControl({ compact: false, customAttribution: "Weather: Open-Meteo | Quakes: USGS" }), "bottom-right");
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-left");
 
     let usedFallback = false;
     map.on("error", (ev) => {
       if (!usedFallback && !state.outlineLoaded && ev?.error) {
         usedFallback = true;
-        console.warn("Basemap style failed to load, switching to offline dark HUD:", ev.error);
         map.setStyle(FALLBACK_HUD_STYLE);
       }
     });
@@ -827,12 +410,7 @@
     function applyLatinBasemapLabels() {
       const style = map.getStyle();
       if (!style || !Array.isArray(style.layers)) return;
-      const latinExpr = [
-        "coalesce",
-        ["get", "name:en"],
-        ["get", "name:latin"],
-        ["case", ["!", ["has", "name:nonlatin"]], ["get", "name"], ""]
-      ];
+      const latinExpr = ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["case", ["!", ["has", "name:nonlatin"]], ["get", "name"], ""]];
       for (const layer of style.layers) {
         if (layer.type !== "symbol" || layer.id === "highway_name_motorway") continue;
         if (layer.layout && "text-field" in layer.layout) {
@@ -845,10 +423,8 @@
       applyLatinBasemapLabels();
       fitPakistanView(0);
       map.setMinZoom(Math.max(3.5, map.getZoom() - 0.15));
-
       await loadPakistanOutline();
-      await loadWatchPoints();
-      await loadAgentActivity();
+      await Promise.all([loadIncidents(), loadConditions(), loadSourceHealth(), loadAgentActivity()]);
     });
 
     async function loadPakistanOutline() {
@@ -856,333 +432,275 @@
         const res = await fetch("/static/pakistan_outline.geojson");
         if (!res.ok) return;
         const geojson = await res.json();
-
-        if (!map.getSource("pakistan-outline")) {
-          map.addSource("pakistan-outline", { type: "geojson", data: geojson });
-        }
-        if (!map.getLayer("pakistan-fill")) {
-          map.addLayer({
-            id: "pakistan-fill",
-            type: "fill",
-            source: "pakistan-outline",
-            paint: {
-              "fill-color": "#38bdf8",
-              "fill-opacity": 0.05
-            }
-          });
-        }
-        if (!map.getLayer("pakistan-glow")) {
-          map.addLayer({
-            id: "pakistan-glow",
-            type: "line",
-            source: "pakistan-outline",
-            paint: {
-              "line-color": "#38bdf8",
-              "line-width": 5,
-              "line-opacity": 0.25,
-              "line-blur": 3
-            }
-          });
-        }
-        if (!map.getLayer("pakistan-border")) {
-          map.addLayer({
-            id: "pakistan-border",
-            type: "line",
-            source: "pakistan-outline",
-            paint: {
-              "line-color": "#38bdf8",
-              "line-width": 1.8,
-              "line-opacity": 0.92
-            }
-          });
-        }
+        map.addSource("pakistan-outline", { type: "geojson", data: geojson });
+        map.addLayer({ id: "pakistan-fill", type: "fill", source: "pakistan-outline", paint: { "fill-color": "#38bdf8", "fill-opacity": 0.04 } });
+        map.addLayer({ id: "pakistan-border", type: "line", source: "pakistan-outline", paint: { "line-color": "#38bdf8", "line-width": 1.6, "line-opacity": 0.85 } });
         state.outlineLoaded = true;
-      } catch (err) {
-        console.warn("Could not load Pakistan outline:", err);
-      }
+      } catch (err) { console.warn("Outline error:", err); }
     }
 
-    async function loadWatchPoints() {
-      try {
-        const res = await fetch("/api/points");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        state.features = data.features || [];
+    async function loadIncidents() {
+      const res = await fetch(`/api/incidents?replay=${state.replayMode ? "true" : "false"}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      state.incidents = data.incidents || [];
+      state.national = data.national || [];
 
-        updateTopSummary(data.metadata || {});
-        renderMarkers();
+      const counts = data.counts || {};
+      document.getElementById("cnt-critical").textContent = counts.critical ?? 0;
+      document.getElementById("cnt-serious").textContent = counts.serious ?? 0;
+      document.getElementById("cnt-notable").textContent = counts.notable ?? 0;
+      document.getElementById("cnt-info").textContent = counts.info ?? 0;
+      document.getElementById("layer-cnt-incidents").textContent = state.incidents.length;
 
-        if (state.selectedId) {
-          const updated = state.features.find((f) => f.properties.id === state.selectedId);
-          if (updated) showDetailCard(updated);
-        }
-      } catch (err) {
-        console.error("Failed to fetch /api/points:", err);
+      if (data.last_checked) {
+        document.getElementById("last-checked").textContent = formatHHMM(data.last_checked);
       }
+
+      renderNationalTicker();
+      renderIncidents();
     }
 
-    function updateTopSummary(meta) {
-      const counts = meta.counts || {};
-      document.getElementById("count-green").textContent = counts.green ?? 0;
-      document.getElementById("count-amber").textContent = counts.amber ?? 0;
-      document.getElementById("count-red").textContent = counts.red ?? 0;
-      document.getElementById("count-grey").textContent = counts.grey ?? 0;
+    async function loadConditions() {
+      const res = await fetch("/api/points");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.conditions = data.features || [];
+      document.getElementById("layer-cnt-conditions").textContent = state.conditions.length;
+      renderConditions();
+    }
 
-      if (meta.season) {
-        document.getElementById("season-label").textContent =
-          `${String(meta.season).toUpperCase()} PROFILE \u2022 WATCH GRID`;
-      }
-      document.getElementById("last-updated").textContent = formatTimeShort(meta.last_updated);
+    async function loadSourceHealth() {
+      const res = await fetch("/api/sources");
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = document.getElementById("source-health-list");
+      const sources = data.sources || [];
+      if (!sources.length) return;
+      list.innerHTML = sources.map((s) => {
+        const badgeCls = s.status === "ok" ? "health-ok" : (s.status === "stale" ? "health-stale" : "health-error");
+        const ageTxt = s.newest_item_at ? hoursAgoText(s.newest_item_at) : "no items";
+        return `
+          <div class="health-row">
+            <div>
+              <div style="font-weight: 600;">${escapeHtml(s.source_name)}</div>
+              <div style="font-size: 10px; color: var(--muted);">${s.items_found} items &bull; ${escapeHtml(ageTxt)}</div>
+            </div>
+            <span class="health-badge ${badgeCls}">${escapeHtml(s.status.toUpperCase())}</span>
+          </div>
+        `;
+      }).join("");
+    }
 
-      const perType = { city: 0, highway: 0, mountain: 0, airport: 0 };
-      state.features.forEach((f) => {
-        const t = f.properties.type;
-        if (t in perType) perType[t] += 1;
+    async function loadAgentActivity() {
+      const res = await fetch("/api/activity");
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.activity || [];
+      document.getElementById("activity-list").innerHTML = items.map((a) => `
+        <div class="feed-item" style="cursor: default;">
+          <div class="feed-top"><span>${escapeHtml(a.agent_name)}</span><span>${escapeHtml(formatHHMM(a.created_at))} PKT</span></div>
+          <div style="font-weight: 600; font-size: 11px;">${escapeHtml(a.action)}</div>
+          <div style="color: var(--muted); font-size: 11px;">${escapeHtml(a.result)}</div>
+        </div>
+      `).join("");
+    }
+
+    function filteredIncidents() {
+      return state.incidents.filter((inc) => {
+        if (state.categoryFilter !== "all" && inc.category !== state.categoryFilter) return false;
+        if (state.severityFilter !== "all" && inc.severity !== state.severityFilter) return false;
+        return true;
       });
-      Object.entries(perType).forEach(([k, v]) => {
-        const el = document.getElementById(`layer-count-${k}`);
-        if (el) el.textContent = v;
+    }
+
+    function renderNationalTicker() {
+      const el = document.getElementById("national-ticker");
+      if (!state.national.length) {
+        el.innerHTML = `<span style="color: var(--muted);">No nationwide (unlocalized) incidents right now.</span>`;
+        return;
+      }
+      el.innerHTML = state.national.map((inc, idx) => `
+        <span class="ticker-item" data-nat-idx="${idx}">
+          [${escapeHtml(inc.severity.toUpperCase())}] ${escapeHtml(inc.title)}
+        </span>
+      `).join("");
+      el.querySelectorAll("[data-nat-idx]").forEach((node) => {
+        node.addEventListener("click", () => showIncidentCard(state.national[Number(node.dataset.natIdx)]));
       });
     }
 
-    function renderMarkers() {
-      state.markers.forEach(({ marker }) => marker.remove());
-      state.markers = [];
+    function renderIncidents() {
+      state.incidentMarkers.forEach((m) => m.remove());
+      state.incidentMarkers = [];
+      const items = filteredIncidents();
+      document.getElementById("feed-count").textContent = items.length;
 
-      let visibleCount = 0;
-      for (const feature of state.features) {
-        const props = feature.properties;
-        const [lon, lat] = feature.geometry.coordinates;
+      const feedEl = document.getElementById("incident-feed");
+      feedEl.innerHTML = items.length ? items.map((inc, idx) => `
+        <div class="feed-item" data-inc-idx="${idx}">
+          <div class="feed-top">
+            <span style="color: var(--${inc.severity}); font-weight: 700;">${escapeHtml(inc.severity.toUpperCase())} &bull; ${escapeHtml(inc.category)}</span>
+            <span>${escapeHtml(hoursAgoText(inc.published_at))}</span>
+          </div>
+          <div class="feed-title">${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(inc.title)}</div>
+        </div>
+      `).join("") : `<div style="color: var(--muted); font-size: 12px;">No matching incidents.</div>`;
 
+      feedEl.querySelectorAll("[data-inc-idx]").forEach((node) => {
+        node.addEventListener("click", () => {
+          const inc = items[Number(node.dataset.incIdx)];
+          if (inc.lat != null && inc.lon != null) {
+            map.flyTo({ center: [inc.lon, inc.lat], zoom: Math.max(map.getZoom(), 8.2), speed: 1.2 });
+          }
+          showIncidentCard(inc);
+        });
+      });
+
+      if (!state.showIncidents) return;
+      for (const inc of items) {
+        if (inc.lat == null || inc.lon == null) continue;
         const el = document.createElement("div");
-        el.className = "sentinel-marker";
-        if (props.id === state.selectedId) el.classList.add("selected");
-        el.title = `${props.name} (${props.colour.toUpperCase()})`;
-
-        const dot = document.createElement("div");
-        dot.className = `dot ${props.colour} type-${props.type}`;
-        el.appendChild(dot);
-
+        el.className = `incident-marker sev-bg-${inc.severity} ${inc.confirmed ? "confirmed" : "single"}`;
+        el.textContent = CATEGORY_ICONS[inc.category] || "\u2022";
+        el.title = `${inc.title} (${inc.severity.toUpperCase()})`;
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          selectPoint(feature);
+          map.flyTo({ center: [inc.lon, inc.lat], zoom: Math.max(map.getZoom(), 8.2), speed: 1.2 });
+          showIncidentCard(inc);
         });
-
-        const isVisible = Boolean(state.visibleLayers[props.type]);
-        el.style.display = isVisible ? "flex" : "none";
-        if (isVisible) visibleCount += 1;
-
-        const marker = new maplibregl.Marker({ element: el, anchor: "center" })
-          .setLngLat([lon, lat])
-          .addTo(map);
-
-        state.markers.push({ id: props.id, type: props.type, el, marker });
+        state.incidentMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([inc.lon, inc.lat]).addTo(map));
       }
-
-      document.getElementById("total-visible").textContent = `${visibleCount} SHOWN`;
     }
 
-    function selectPoint(feature) {
-      const props = feature.properties;
-      const [lon, lat] = feature.geometry.coordinates;
-      state.selectedId = props.id;
-
-      state.markers.forEach((m) => {
-        m.el.classList.toggle("selected", m.id === props.id);
-      });
-
-      map.flyTo({
-        center: [lon, lat],
-        zoom: Math.max(map.getZoom(), 8.4),
-        speed: 1.25,
-        curve: 1.3,
-        essential: true,
-      });
-
-      showDetailCard(feature);
+    function renderConditions() {
+      state.conditionMarkers.forEach((m) => m.remove());
+      state.conditionMarkers = [];
+      if (!state.showConditions) return;
+      for (const f of state.conditions) {
+        const p = f.properties;
+        const [lon, lat] = f.geometry.coordinates;
+        const el = document.createElement("div");
+        el.className = `cond-marker cond-${p.colour}`;
+        el.title = `${p.name} (${p.colour.toUpperCase()})`;
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          showConditionCard(f);
+        });
+        state.conditionMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([lon, lat]).addTo(map));
+      }
     }
 
-    function formatMetric(val, unit, decimals = 1) {
-      if (val === null || val === undefined) return "--";
-      return `${Number(val).toFixed(decimals)} ${unit}`;
-    }
-
-    function formatTimeShort(isoStr) {
-      if (!isoStr) return "--";
-      const d = new Date(isoStr);
-      if (Number.isNaN(d.getTime())) return isoStr;
-      return d.toLocaleTimeString("en-PK", {
-        timeZone: "Asia/Karachi",
-        hour12: false,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }) + " PKT";
-    }
-
-    function showDetailCard(feature) {
-      const p = feature.properties;
-      const [lon, lat] = feature.geometry.coordinates;
-      document.getElementById("detail-profile-pill").textContent =
-        String(p.profile || "unknown").toUpperCase();
-
-      const visKm = p.visibility_m != null ? (p.visibility_m / 1000).toFixed(1) + " km" : "--";
-      const roadTag = p.road ? `<span class="meta-tag">${escapeHtml(p.road)}</span>` : "";
-      const checkTag = p.check === "yes"
-        ? `<span class="meta-tag verify">COORD CHECK</span>`
+    function showIncidentCard(inc) {
+      document.getElementById("detail-pill").textContent = inc.category.toUpperCase();
+      const replayTag = inc.is_replay ? `<span class="meta-tag replay">REPLAY &bull; ${escapeHtml((inc.published_at || "").slice(0, 10))}</span>` : "";
+      const confTag = inc.confirmed
+        ? `<span class="meta-tag confirmed">CONFIRMED (${inc.source_count} outlets)</span>`
+        : `<span class="meta-tag single">Single source</span>`;
+      const casText = (inc.deaths != null || inc.injured != null)
+        ? `<div class="detail-block"><div class="detail-label">Stated Casualties</div>Deaths: ${inc.deaths ?? 0} &bull; Injured: ${inc.injured ?? 0}</div>`
         : "";
-      const replayTag = p.is_replay
-        ? `<span class="meta-tag replay">REPLAY &bull; ${escapeHtml((p.event_published_at || "").slice(0, 10))}</span>`
+      const nearbyBlock = inc.nearby_point_name
+        ? `<div class="detail-block"><div class="detail-label">Nearby Conditions (${escapeHtml(inc.nearby_point_name)})</div>
+           Status: <strong>${escapeHtml((inc.nearby_colour || "grey").toUpperCase())}</strong> &bull;
+           Temp: ${inc.nearby_temp_c ?? "--"}&deg;C &bull; Vis: ${inc.nearby_visibility_m != null ? (inc.nearby_visibility_m / 1000).toFixed(1) + " km" : "--"} &bull; PM2.5: ${inc.nearby_pm2_5 ?? "--"}</div>`
         : "";
-      const confTag = p.confidence != null
-        ? `<span class="meta-tag">CONF ${escapeHtml(p.confidence)}%</span>`
-        : "";
-      const urduBlock = p.reason_ur
-        ? `<div class="urdu-text">${escapeHtml(p.reason_ur)}</div>`
-        : "";
-      const sourceHtml = p.source_url
-        ? `<a class="source-link" href="${escapeHtml(p.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.source)} &#8599;</a>`
-        : escapeHtml(p.source);
+      const sourcesHtml = (inc.sources || []).map((s) =>
+        `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)} &#8599;</a>`
+      ).join("");
 
-      document.getElementById("detail-body").className = "";
       document.getElementById("detail-body").innerHTML = `
         <div class="detail-title-row">
-          <div class="detail-name">${escapeHtml(p.name)}</div>
-          <span class="status-badge badge-${escapeHtml(p.colour)}">${escapeHtml(p.colour)}</span>
+          <div class="detail-name">${escapeHtml(inc.title)}</div>
+          <span class="status-badge sev-${escapeHtml(inc.severity)}">${escapeHtml(inc.severity)}</span>
         </div>
-
         <div class="detail-meta">
           ${replayTag}
           ${confTag}
-          <span class="meta-tag">${escapeHtml(p.type.toUpperCase())}</span>
-          <span class="meta-tag">${escapeHtml(p.province)} &bull; ${escapeHtml(p.region)}</span>
-          ${roadTag}
-          ${checkTag}
-          <span class="meta-tag">${lat.toFixed(4)}, ${lon.toFixed(4)}</span>
+          <span class="meta-tag">${escapeHtml(inc.location_text || "Pakistan")}</span>
+          <span class="meta-tag">${escapeHtml(hoursAgoText(inc.published_at))}</span>
         </div>
-
         <div class="detail-block">
-          <div class="detail-label">Assessment Reason</div>
-          <div class="detail-text">${escapeHtml(p.reason)}</div>
-          ${urduBlock}
+          <div class="detail-label">Briefing (EN / UR)</div>
+          <div>${escapeHtml(inc.reason_en)}</div>
+          <div class="urdu-text">${escapeHtml(inc.reason_ur)}</div>
         </div>
-
+        ${casText}
+        ${nearbyBlock}
         <div class="detail-block">
-          <div class="detail-label">Source &amp; Checked Time</div>
-          <div class="detail-text">
-            <div><strong>Source:</strong> ${sourceHtml}</div>
-            <div><strong>Checked:</strong> ${escapeHtml(formatTimeShort(p.checked_at))} (${escapeHtml(p.checked_at)})</div>
-          </div>
-        </div>
-
-        <div class="metrics-grid">
-          <div class="metric-box">
-            <div class="detail-label">Visibility</div>
-            <div class="metric-val">${visKm}</div>
-          </div>
-          <div class="metric-box">
-            <div class="detail-label">Temp</div>
-            <div class="metric-val">${formatMetric(p.temperature_c, "\u00B0C", 1)}</div>
-          </div>
-          <div class="metric-box">
-            <div class="detail-label">Humidity</div>
-            <div class="metric-val">${formatMetric(p.humidity_pct, "%", 0)}</div>
-          </div>
-          <div class="metric-box">
-            <div class="detail-label">Wind</div>
-            <div class="metric-val">${formatMetric(p.wind_kmh, "km/h", 0)}</div>
-          </div>
-          <div class="metric-box">
-            <div class="detail-label">Precip</div>
-            <div class="metric-val">${formatMetric(p.precipitation_mm, "mm", 1)}</div>
-          </div>
-          <div class="metric-box">
-            <div class="detail-label">PM2.5</div>
-            <div class="metric-val">${formatMetric(p.pm2_5, "\u00B5g/m\u00B3", 0)}</div>
-          </div>
+          <div class="detail-label">Sources (${inc.source_count})</div>
+          ${sourcesHtml}
         </div>
       `;
     }
 
-    function escapeHtml(value) {
-      return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+    function showConditionCard(feature) {
+      const p = feature.properties;
+      document.getElementById("detail-pill").textContent = "CONDITION";
+      document.getElementById("detail-body").innerHTML = `
+        <div class="detail-title-row">
+          <div class="detail-name">${escapeHtml(p.name)}</div>
+          <span class="status-badge sev-${p.colour === "amber" ? "serious" : "info"}">${escapeHtml(p.colour)}</span>
+        </div>
+        <div class="detail-block">${escapeHtml(p.reason)}</div>
+        <div class="detail-block">Source: ${escapeHtml(p.source)} &bull; ${escapeHtml(hoursAgoText(p.checked_at))}</div>
+      `;
     }
 
-    // Layer toggles
-    document.querySelectorAll('input[data-layer]').forEach((checkbox) => {
-      checkbox.addEventListener("change", (ev) => {
-        const layer = ev.target.dataset.layer;
-        state.visibleLayers[layer] = ev.target.checked;
-        let visibleCount = 0;
-        state.markers.forEach((m) => {
-          const show = Boolean(state.visibleLayers[m.type]);
-          m.el.style.display = show ? "flex" : "none";
-          if (show) visibleCount += 1;
-        });
-        document.getElementById("total-visible").textContent = `${visibleCount} SHOWN`;
-      });
-    });
-
-    // Reset view to whole Pakistan
-    document.getElementById("btn-reset-view").addEventListener("click", () => {
-      fitPakistanView(700);
-    });
-
-    async function loadAgentActivity() {
-      try {
-        const res = await fetch("/api/activity");
-        if (!res.ok) return;
-        const data = await res.json();
-        const items = data.activity || [];
-        const container = document.getElementById("activity-list");
-        if (!items.length) return;
-        container.innerHTML = items.map((item) => `
-          <div class="activity-item">
-            <div class="activity-top">
-              <span>${escapeHtml(item.agent_name)}</span>
-              <span class="activity-time">${escapeHtml(formatTimeShort(item.created_at))}</span>
-            </div>
-            <div class="activity-action">${escapeHtml(item.action)}</div>
-            <div class="activity-result">${escapeHtml(item.result)}</div>
-          </div>
-        `).join("");
-      } catch (err) {
-        console.warn("Failed to load /api/activity:", err);
-      }
+    function hoursAgoText(iso) {
+      if (!iso) return "--";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      const hrs = Math.max(0, Math.round((Date.now() - d.getTime()) / 3600000));
+      return hrs === 0 ? "published <1 hour ago" : `published ${hrs} hour${hrs === 1 ? "" : "s"} ago`;
     }
 
-    // Manual refresh button
-    document.getElementById("btn-refresh").addEventListener("click", async (ev) => {
-      const btn = ev.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "SYNCING...";
+    function formatHHMM(iso) {
+      if (!iso) return "--:--";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "--:--";
+      return d.toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour12: false, hour: "2-digit", minute: "2-digit" });
+    }
+
+    function escapeHtml(v) {
+      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    document.getElementById("toggle-incidents").addEventListener("change", (e) => { state.showIncidents = e.target.checked; renderIncidents(); });
+    document.getElementById("toggle-conditions").addEventListener("change", (e) => { state.showConditions = e.target.checked; renderConditions(); });
+    document.getElementById("filter-category").addEventListener("change", (e) => { state.categoryFilter = e.target.value; renderIncidents(); });
+    document.getElementById("filter-severity").addEventListener("change", (e) => { state.severityFilter = e.target.value; renderIncidents(); });
+    document.getElementById("btn-reset-view").addEventListener("click", () => fitPakistanView(700));
+
+    document.getElementById("btn-replay").addEventListener("click", async (e) => {
+      state.replayMode = !state.replayMode;
+      const btn = e.currentTarget;
+      btn.classList.toggle("active", state.replayMode);
+      btn.textContent = state.replayMode ? "REPLAY DEMO: ON" : "REPLAY DEMO: OFF";
+      const pill = document.getElementById("mode-pill");
+      pill.classList.toggle("replay-active", state.replayMode);
+      document.getElementById("mode-text").textContent = state.replayMode ? "REPLAY DEMO \u2022 PAKISTAN" : "LIVE \u2022 PAKISTAN";
+      await loadIncidents();
+    });
+
+    document.getElementById("btn-refresh").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = "SYNCING...";
       try {
         await fetch("/api/refresh", { method: "POST" });
-        await loadWatchPoints();
-        await loadAgentActivity();
+        await Promise.all([loadIncidents(), loadConditions(), loadSourceHealth(), loadAgentActivity()]);
       } finally {
-        btn.disabled = false;
-        btn.textContent = "REFRESH";
+        btn.disabled = false; btn.textContent = "REFRESH";
       }
     });
 
-    // Live PKT Clock + auto-poll /api/activity every 20s and /api/points every 60s
     function tickClock() {
-      const now = new Date();
-      document.getElementById("pkt-clock").textContent = now.toLocaleTimeString("en-PK", {
-        timeZone: "Asia/Karachi",
-        hour12: false,
-      });
+      document.getElementById("pkt-clock").textContent = new Date().toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour12: false });
     }
     tickClock();
     setInterval(tickClock, 1000);
     setInterval(loadAgentActivity, 20000);
-    setInterval(loadWatchPoints, 60000);
+    setInterval(() => { loadIncidents(); loadSourceHealth(); if (state.showConditions) loadConditions(); }, 60000);
   </script>
 </body>
 </html>
