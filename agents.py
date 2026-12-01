@@ -1,29 +1,30 @@
-"""Google ADK 3-agent sequential pipeline + plain-code checker for Sentinel PK."""
+"""Phase 3 nationwide incident desk pipeline: batch Gemini classification, dedup, geo, severity & checker."""
 
 from __future__ import annotations
 
-import asyncio
+import difflib
+import hashlib
 import json
 import logging
 import math
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 import requests
 from dotenv import load_dotenv
-from google.adk.agents import LlmAgent, SequentialAgent
-from google.adk.runners import InMemoryRunner
+from google import genai
 from google.genai import types
 
 from db import (
     DEFAULT_DB_PATH,
-    deactivate_events_for_points,
-    get_latest_points_with_status,
+    get_cached_geocode,
     log_agent_activity,
     mark_article_processed,
-    save_event,
+    save_cached_geocode,
+    upsert_incident,
 )
 from fetch_weather import load_watch_points
 
@@ -35,17 +36,90 @@ MODEL_NAME = "gemini-flash-latest"
 FALLBACK_MODEL_NAME = "gemini-flash-lite-latest"
 RETRY_BACKOFFS = (2, 4, 8, 16, 32)
 PRIMARY_ATTEMPTS = 3
-GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
-MAX_MATCH_DISTANCE_KM = 30.0
-EVENT_TTL_HOURS = 12
+BATCH_SIZE = 20
+INCIDENT_TTL_HOURS = 24
+USGS_TTL_DAYS = 7
 
-ROAD_NORMALIZE_RE = re.compile(r"\b([MN])\s*-?\s*(\d+)\b", re.IGNORECASE)
-ROAD_OR_PM_RE = re.compile(r"\b(?:[MN]-?\d+|PM\s*2\.5)\b", re.IGNORECASE)
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+SEVERITY_CONFIG_PATH = Path(__file__).resolve().parent / "config" / "severity.json"
+
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+ROAD_OR_PM_RE = re.compile(r"\b(?:[MN]-?\d+|PM\s*2\.5|M\d+\.\d+)\b", re.IGNORECASE)
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
+
+VALID_CATEGORIES = {
+    "weather_hazard",
+    "road_traffic",
+    "earthquake_disaster",
+    "accident_fire",
+    "security",
+    "health",
+    "civic",
+    "national_milestone",
+}
+
+# Built-in Pakistani cities & districts for fast offline geocoding before Open-Meteo fallback
+BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
+    "islamabad": (33.7215, 73.0433),
+    "rawalpindi": (33.5973, 73.0479),
+    "lahore": (31.5580, 74.3507),
+    "karachi": (24.8608, 67.0104),
+    "peshawar": (34.0080, 71.5785),
+    "quetta": (30.1841, 67.0014),
+    "multan": (30.1968, 71.4782),
+    "faisalabad": (31.4155, 73.0897),
+    "gujranwala": (32.1557, 74.1871),
+    "sialkot": (32.4945, 74.5229),
+    "hyderabad": (25.3969, 68.3772),
+    "sukkur": (27.7032, 68.8589),
+    "larkana": (27.5590, 68.2120),
+    "bahawalpur": (29.3978, 71.6752),
+    "sargodha": (32.0859, 72.6742),
+    "abbottabad": (34.1463, 73.2117),
+    "mardan": (34.1979, 72.0497),
+    "swat": (34.7795, 72.3627),
+    "mingora": (34.7795, 72.3627),
+    "chitral": (35.8518, 71.7864),
+    "gilgit": (35.9187, 74.3125),
+    "skardu": (35.2979, 75.6337),
+    "muzaffarabad": (34.3700, 73.4708),
+    "mirpur": (33.1478, 73.7519),
+    "gwadar": (25.1216, 62.3254),
+    "turbat": (26.0012, 63.0485),
+    "khuzdar": (27.8119, 66.6110),
+    "dera ismail khan": (31.8313, 70.9017),
+    "dera ghazi khan": (30.0459, 70.6403),
+    "rahim yar khan": (28.4199, 70.3035),
+    "sahiwal": (30.6660, 73.1019),
+    "kasur": (31.1167, 74.4500),
+    "sheikhupura": (31.7129, 73.9856),
+    "jhelum": (32.9345, 73.7310),
+    "attock": (33.7681, 72.3607),
+    "chakwal": (32.9328, 72.8630),
+    "kohat": (33.5820, 71.4493),
+    "bannu": (32.9853, 70.6040),
+    "waziristan": (32.9910, 70.0710),
+    "kurram": (33.8950, 70.0950),
+    "khyber": (34.0950, 71.1500),
+    "zhob": (31.3408, 69.4493),
+    "sibi": (29.5430, 67.8773),
+    "chaman": (30.9210, 66.4597),
+    "nawabshah": (26.2394, 68.4037),
+    "thatta": (24.7475, 67.9235),
+    "badin": (24.6560, 68.8370),
+    "jacobabad": (28.2819, 68.4376),
+    "kot momin": (32.3076, 73.0318),
+    "gojra": (31.1493, 72.6832),
+}
+
+
+def load_severity_config(path: Path = SEVERITY_CONFIG_PATH) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Great-circle distance between two lat/lon points in kilometres."""
     r = 6371.0
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = math.radians(lat2 - lat1)
@@ -54,99 +128,8 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def normalize_road(road: str | None) -> str:
-    if not road:
-        return ""
-    m = ROAD_NORMALIZE_RE.search(road)
-    if m:
-        return f"{m.group(1).upper()}-{m.group(2)}"
-    upper = road.strip().upper()
-    if "KKH" in upper or "KARAKORAM" in upper:
-        return "KKH"
-    return upper
-
-
-def geocode_pk_place(place_name: str, timeout: int = 10) -> tuple[float, float] | None:
-    """Fall back to Open-Meteo Geocoding API for a Pakistan place name."""
-    try:
-        resp = requests.get(
-            GEOCODE_URL,
-            params={"name": place_name, "countryCode": "PK", "count": 3, "format": "json"},
-            headers={"User-Agent": "SentinelPK/0.2"},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        results = resp.json().get("results") or []
-        if not results:
-            return None
-        return float(results[0]["latitude"]), float(results[0]["longitude"])
-    except Exception as exc:
-        logger.warning("Geocoding fallback failed for '%s': %s", place_name, exc)
-        return None
-
-
-def match_event_to_points(
-    road: str | None,
-    place_names: list[str] | None,
-    watch_points: list[dict[str, Any]],
-    max_distance_km: float = MAX_MATCH_DISTANCE_KM,
-    geocode_fn: Callable[[str], tuple[float, float] | None] | None = geocode_pk_place,
-) -> list[dict[str, Any]]:
-    """Match an event's road and place_names to watch points (rejecting > 30 km matches)."""
-    norm_road = normalize_road(road)
-    places = [p.strip().lower() for p in (place_names or []) if p and p.strip()]
-    matched_by_id: dict[str, dict[str, Any]] = {}
-
-    # 1. Direct name matching against watch_points.csv
-    for wp in watch_points:
-        wp_name = wp["name"].lower()
-        wp_region = wp.get("region", "").lower()
-        for place in places:
-            if len(place) >= 3 and (place in wp_name or place in wp_region):
-                matched_by_id[wp["id"]] = wp
-                break
-
-    # 2. Road matching (if road is specified, include road points or filter to road)
-    if norm_road:
-        road_points = [wp for wp in watch_points if normalize_road(wp.get("road")) == norm_road]
-        if matched_by_id:
-            # Prefer points that match both place and road if any exist
-            both = {pid: wp for pid, wp in matched_by_id.items() if normalize_road(wp.get("road")) == norm_road}
-            if both:
-                matched_by_id = both
-        elif road_points:
-            for wp in road_points[:4]:
-                matched_by_id[wp["id"]] = wp
-
-    # 3. Geocoding fallback for unmatched place names within 30 km
-    if not matched_by_id and geocode_fn is not None:
-        for place in places:
-            coords = geocode_fn(place)
-            if not coords:
-                continue
-            plat, plon = coords
-            best_wp = None
-            best_dist = float("inf")
-            for wp in watch_points:
-                dist = haversine_km(plat, plon, float(wp["lat"]), float(wp["lon"]))
-                if dist < best_dist:
-                    best_dist = dist
-                    best_wp = wp
-            if best_wp is not None and best_dist <= max_distance_km:
-                matched_by_id[best_wp["id"]] = best_wp
-
-    return list(matched_by_id.values())
-
-
-def parse_json_block(raw: Any) -> dict[str, Any] | None:
-    """Extract a JSON object from LLM output, returning None for null or invalid JSON."""
-    if raw is None:
-        return None
-    if isinstance(raw, dict):
-        return raw
-    text = str(raw).strip()
-    if not text or text.lower() == "null":
-        return None
+def _strip_json_fences(raw: str) -> str:
+    text = (raw or "").strip()
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -154,364 +137,553 @@ def parse_json_block(raw: Any) -> dict[str, Any] | None:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    if text.lower() == "null":
-        return None
-    try:
-        data = json.loads(text)
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end > start:
-            try:
-                data = json.loads(text[start : end + 1])
-                return data if isinstance(data, dict) else None
-            except json.JSONDecodeError:
-                return None
-        return None
+    return text
 
 
-def _extract_allowed_numbers(verified: dict[str, Any]) -> set[str]:
-    """Collect all numeric tokens present in verified data so checker can verify card text."""
-    blob = json.dumps(verified, ensure_ascii=False)
-    cleaned = ROAD_OR_PM_RE.sub(" ", blob)
-    nums: set[str] = set()
-    for token in NUMBER_RE.findall(cleaned):
-        nums.add(token)
+def _call_gemini_with_retry(
+    prompt: str,
+    sleep_fn: Callable[[float], Any] = time.sleep,
+    backoffs: tuple[int, ...] = RETRY_BACKOFFS,
+    client: Any | None = None,
+) -> str:
+    """Call Gemini with 5-attempt exponential backoff and flash-lite fallback after 3 failures."""
+    api_client = client or genai.Client(http_options=types.HttpOptions(timeout=30000))
+    last_exc: Exception | None = None
+
+    for attempt, delay in enumerate(backoffs, start=1):
+        model = MODEL_NAME if attempt <= PRIMARY_ATTEMPTS else FALLBACK_MODEL_NAME
         try:
-            f = abs(float(token))
-            nums.add(str(int(f)) if f.is_integer() else f"{f:.1f}")
-            # Also allow visibility in km if visibility_m is present
-            if f >= 100:
-                nums.add(f"{f / 1000.0:.1f}")
-                if (f / 1000.0).is_integer():
-                    nums.add(str(int(f / 1000.0)))
-        except ValueError:
-            pass
-    return nums
+            resp = api_client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            return resp.text or ""
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Gemini attempt %d/%d (%s) failed: %s", attempt, len(backoffs), model, exc)
+            if attempt < len(backoffs):
+                sleep_fn(delay)
+
+    assert last_exc is not None
+    raise last_exc
 
 
-def check_briefing_card(
+def classify_headlines_batch(
+    articles: list[dict[str, Any]],
+    call_fn: Callable[[str], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Classify up to 20 headlines in a single Gemini call."""
+    if not articles:
+        return []
+
+    items_payload = [
+        {
+            "index": idx,
+            "title": a["title"],
+            "summary": a.get("summary", "")[:220],
+            "source_name": a["source_name"],
+            "published_at": a["published_at"],
+        }
+        for idx, a in enumerate(articles)
+    ]
+
+    prompt = (
+        "You are a factual Pakistan incident desk classifier. Given a JSON array of news headlines, "
+        "return a JSON array with one object per item (same 'index').\n"
+        "INCLUDE: disasters/hazards (floods, earthquakes, fog/smog, storms), road/rail/air disruptions, "
+        "accidents, fires, collapses, public-safety/security incidents, health alerts, civic disruptions, "
+        "and major positive national milestones (science/space).\n"
+        "EXCLUDE (set is_incident=false): party politics, opinion, sports, entertainment, gossip, foreign news.\n"
+        "SENSITIVE CONTENT: factual headline-level only; no graphic detail, no speculation, no naming suspects.\n"
+        "Allowed categories: weather_hazard, road_traffic, earthquake_disaster, accident_fire, "
+        "security, health, civic, national_milestone.\n"
+        "Allowed status: ongoing, closed, reopened, resolved, unknown.\n"
+        "Return ONLY a JSON array of objects with keys:\n"
+        '[{"index": 0, "is_incident": true, "category": "road_traffic", "location_text": "Lahore", '
+        '"status": "closed", "deaths": null, "injured": null, "event_time": "ISO string"}]\n\n'
+        f"HEADLINES:\n{json.dumps(items_payload, ensure_ascii=False)}"
+    )
+
+    raw = call_fn(prompt) if call_fn is not None else _call_gemini_with_retry(prompt)
+    cleaned = _strip_json_fences(raw)
+    data = json.loads(cleaned)
+    if not isinstance(data, list):
+        raise ValueError("Batch classification did not return a JSON list")
+
+    by_idx = {int(item["index"]): item for item in data if isinstance(item, dict) and "index" in item}
+    results: list[dict[str, Any]] = []
+    for idx, art in enumerate(articles):
+        cls = by_idx.get(idx, {})
+        cat = str(cls.get("category") or "civic").strip()
+        if cat not in VALID_CATEGORIES:
+            cat = "civic"
+        results.append(
+            {
+                **art,
+                "is_incident": bool(cls.get("is_incident")),
+                "category": cat,
+                "location_text": (cls.get("location_text") or "").strip(),
+                "status": str(cls.get("status") or "unknown").strip().lower(),
+                "deaths": cls.get("deaths") if isinstance(cls.get("deaths"), int) else None,
+                "injured": cls.get("injured") if isinstance(cls.get("injured"), int) else None,
+                "event_time": cls.get("event_time") or art["published_at"],
+            }
+        )
+    return results
+
+
+def _norm_title(title: str) -> str:
+    return NON_ALNUM_RE.sub(" ", title.lower()).strip()
+
+
+def dedup_incidents(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group items about the same event (difflib title similarity or same location/category within 24h)."""
+    groups: list[list[dict[str, Any]]] = []
+
+    for item in items:
+        if not item.get("is_incident"):
+            continue
+        t_norm = _norm_title(item["title"])
+        loc_norm = item.get("location_text", "").lower().strip()
+        cat = item.get("category", "")
+        pub_dt = datetime.fromisoformat(item["published_at"].replace("Z", "+00:00"))
+
+        placed = False
+        for grp in groups:
+            rep = grp[0]
+            rep_dt = datetime.fromisoformat(rep["published_at"].replace("Z", "+00:00"))
+            if abs((pub_dt - rep_dt).total_seconds()) > 24 * 3600:
+                continue
+            sim = difflib.SequenceMatcher(None, t_norm, _norm_title(rep["title"])).ratio()
+            rep_loc = rep.get("location_text", "").lower().strip()
+            same_loc_cat = bool(loc_norm and rep_loc and loc_norm == rep_loc and cat == rep.get("category"))
+            if sim >= 0.55 or (same_loc_cat and sim >= 0.35):
+                grp.append(item)
+                placed = True
+                break
+        if not placed:
+            groups.append([item])
+
+    merged: list[dict[str, Any]] = []
+    for grp in groups:
+        rep = grp[0]
+        sources = []
+        seen_urls = set()
+        for g in grp:
+            if g["url"] not in seen_urls:
+                seen_urls.add(g["url"])
+                sources.append(
+                    {
+                        "name": g["source_name"],
+                        "url": g["url"],
+                        "published_at": g["published_at"],
+                        "title": g["title"],
+                    }
+                )
+        outlets = {s["name"] for s in sources}
+        deaths_vals = [g["deaths"] for g in grp if isinstance(g.get("deaths"), int)]
+        injured_vals = [g["injured"] for g in grp if isinstance(g.get("injured"), int)]
+        key_raw = f"{rep['category']}|{rep.get('location_text', '').lower()}|{_norm_title(rep['title'])[:60]}"
+        dedup_key = hashlib.sha1(key_raw.encode("utf-8")).hexdigest()[:20]
+
+        merged.append(
+            {
+                "dedup_key": dedup_key,
+                "title": rep["title"],
+                "category": rep["category"],
+                "status": rep["status"],
+                "location_text": rep.get("location_text", ""),
+                "deaths": max(deaths_vals) if deaths_vals else None,
+                "injured": max(injured_vals) if injured_vals else None,
+                "source_count": len(outlets),
+                "confirmed": len(outlets) >= 2,
+                "sources": sources,
+                "published_at": max(s["published_at"] for s in sources),
+                "is_replay": any(g.get("is_replay") for g in grp),
+            }
+        )
+    return merged
+
+
+def _geocode_open_meteo_pk(place: str, timeout: int = 10) -> tuple[float, float, str] | None:
+    try:
+        resp = requests.get(
+            GEOCODE_URL,
+            params={"name": place, "countryCode": "PK", "count": 3, "format": "json"},
+            headers={"User-Agent": "SentinelPK/0.3"},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        results = resp.json().get("results") or []
+        if not results:
+            return None
+        r = results[0]
+        return float(r["latitude"]), float(r["longitude"]), str(r.get("name") or place)
+    except Exception as exc:
+        logger.warning("Open-Meteo geocode failed for '%s': %s", place, exc)
+        return None
+
+
+def geocode_incident_location(
+    location_text: str,
+    watch_points: list[dict[str, Any]],
+    db_path: Path = DEFAULT_DB_PATH,
+    geocode_fn: Callable[[str], tuple[float, float, str] | None] | None = _geocode_open_meteo_pk,
+) -> dict[str, Any]:
+    """Resolve location_text to (lat, lon, national, nearest_point_id)."""
+    loc = (location_text or "").strip()
+    loc_lower = loc.lower()
+    if not loc or loc_lower in {"pakistan", "nationwide", "national", "countrywide", "unknown"}:
+        return {"lat": None, "lon": None, "national": True, "nearest_point_id": None}
+
+    lat: float | None = None
+    lon: float | None = None
+
+    # 1. Watch points direct match
+    for wp in watch_points:
+        if loc_lower in wp["name"].lower():
+            lat, lon = float(wp["lat"]), float(wp["lon"])
+            break
+
+    # 2. Built-in Pakistani cities/districts
+    if lat is None:
+        for city, coords in BUILTIN_PK_PLACES.items():
+            if city in loc_lower or loc_lower in city:
+                lat, lon = coords
+                break
+
+    # 3. SQLite geocode_cache + Open-Meteo fallback
+    if lat is None:
+        cached = get_cached_geocode(loc_lower, db_path=db_path)
+        if cached is not None:
+            lat, lon = cached["lat"], cached["lon"]
+        elif geocode_fn is not None:
+            res = geocode_fn(loc)
+            if res is not None:
+                lat, lon, matched = res
+                save_cached_geocode(loc_lower, lat, lon, matched, db_path=db_path)
+            else:
+                save_cached_geocode(loc_lower, None, None, "", db_path=db_path)
+
+    if lat is None or lon is None:
+        return {"lat": None, "lon": None, "national": True, "nearest_point_id": None}
+
+    # Find nearest watch point within 50 km for nearby Conditions telemetry
+    nearest_id = None
+    best_dist = 50.0
+    for wp in watch_points:
+        d = haversine_km(lat, lon, float(wp["lat"]), float(wp["lon"]))
+        if d <= best_dist:
+            best_dist = d
+            nearest_id = wp["id"]
+
+    return {"lat": lat, "lon": lon, "national": False, "nearest_point_id": nearest_id}
+
+
+def compute_severity(
+    category: str,
+    deaths: int | None,
+    injured: int | None,
+    confirmed: bool,
+    status: str = "ongoing",
+    mag: float | None = None,
+    config: dict[str, Any] | None = None,
+) -> str:
+    """Deterministic severity mapping from config/severity.json (never model guesswork)."""
+    cfg = config or load_severity_config()
+    d = deaths or 0
+    inj = injured or 0
+
+    crit = cfg.get("critical", {})
+    if d >= crit.get("min_deaths", 5) or inj >= crit.get("min_injured", 15):
+        return "critical"
+    if category == "earthquake_disaster" and mag is not None and mag >= crit.get("earthquake_min_mag", 5.5):
+        return "critical"
+
+    if status in cfg.get("resolved_statuses", []) or category in cfg.get("info_categories", []):
+        return "info"
+
+    ser = cfg.get("serious", {})
+    if d >= ser.get("min_deaths", 1) or inj >= ser.get("min_injured", 1):
+        return "serious"
+    if category == "earthquake_disaster" and mag is not None and mag >= ser.get("earthquake_min_mag", 4.5):
+        return "serious"
+    if confirmed and category in ser.get("corroborated_categories", []):
+        return "serious"
+
+    return "notable"
+
+
+def check_incident_card(
     card: dict[str, Any] | None,
-    verified: dict[str, Any],
-    expected_url: str,
+    incident: dict[str, Any],
 ) -> tuple[bool, str]:
-    """Plain-code checker: verifies source URL exists and all numbers in text match stored data."""
+    """Plain-code checker: valid source URL, grounded numbers, and NO Devanagari in Urdu text."""
     if not card or not isinstance(card, dict):
         return False, "Empty briefing card"
-
-    src_url = (card.get("source_url") or "").strip()
-    if not src_url or not (src_url.startswith("http://") or src_url.startswith("https://")):
-        return False, "Missing or invalid source_url"
-    if expected_url and src_url != expected_url:
-        return False, "source_url does not match article URL"
 
     reason_en = (card.get("reason_en") or "").strip()
     reason_ur = (card.get("reason_ur") or "").strip()
     if not reason_en or not reason_ur:
         return False, "Missing English or Urdu card text"
 
-    allowed = _extract_allowed_numbers(verified)
+    if DEVANAGARI_RE.search(reason_ur):
+        return False, "Devanagari script detected in Urdu text"
+
+    sources = incident.get("sources") or []
+    if not any((s.get("url") or "").startswith(("http://", "https://")) for s in sources):
+        return False, "Missing valid source URL"
+
+    allowed_blob = json.dumps(incident, ensure_ascii=False)
+    allowed_nums = set(NUMBER_RE.findall(ROAD_OR_PM_RE.sub(" ", allowed_blob)))
     for field_name, text in (("reason_en", reason_en), ("reason_ur", reason_ur)):
-        stripped = ROAD_OR_PM_RE.sub(" ", text)
-        for num in NUMBER_RE.findall(stripped):
-            norm = num.lstrip("-")
-            if num not in allowed and norm not in allowed:
+        cleaned = ROAD_OR_PM_RE.sub(" ", text)
+        for num in NUMBER_RE.findall(cleaned):
+            if num not in allowed_nums and num.lstrip("-") not in allowed_nums:
                 return False, f"Ungrounded number '{num}' in {field_name}"
 
     return True, "ok"
 
 
-def _make_lookup_tool(db_path: Path, watch_points: list[dict[str, Any]]):
-    status_by_id = {row["id"]: row for row in get_latest_points_with_status(db_path=db_path)}
+def generate_briefing_batch(
+    incidents: list[dict[str, Any]],
+    call_fn: Callable[[str], str] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Generate short English and natural Arabic-script Urdu cards for a batch of incidents."""
+    if not incidents:
+        return {}
 
-    def lookup_watch_points_and_weather(road: str = "", place_names: list[str] | None = None) -> dict[str, Any]:
-        """Match road and place names to Pakistan watch points and return latest weather telemetry."""
-        matched = match_event_to_points(road, place_names or [], watch_points)
-        results = []
-        for wp in matched[:6]:
-            st = status_by_id.get(wp["id"], {})
-            results.append(
-                {
-                    "point_id": wp["id"],
-                    "name": wp["name"],
-                    "road": wp.get("road", ""),
-                    "province": wp.get("province", ""),
-                    "visibility_m": st.get("visibility_m"),
-                    "temperature_c": st.get("temperature_c"),
-                    "humidity_pct": st.get("humidity_pct"),
-                    "precipitation_mm": st.get("precipitation_mm"),
-                    "wind_kmh": st.get("wind_kmh"),
-                    "pm2_5": st.get("pm2_5"),
-                    "weather_colour": st.get("obs_colour"),
-                    "weather_checked_at": st.get("obs_checked_at"),
-                }
-            )
-        return {"matched_count": len(results), "matches": results}
-
-    return lookup_watch_points_and_weather
-
-
-def build_sequential_pipeline(
-    db_path: Path = DEFAULT_DB_PATH,
-    model_name: str = MODEL_NAME,
-) -> SequentialAgent:
-    """Build the 3-agent ADK SequentialAgent pipeline using the given Gemini model."""
-    watch_points = load_watch_points()
-    lookup_tool = _make_lookup_tool(db_path, watch_points)
-
-    parser_agent = LlmAgent(
-        name="ParserAgent",
-        model=model_name,
-        instruction=(
-            "You are ParserAgent for Sentinel PK. Given a Pakistani news item (title, summary, source_name, "
-            "source_url, published_at), decide if it is a real-time transport, road, motorway, mountain pass, "
-            "or weather disruption (fog, smog, closure, reopened, accident, landslide, snow, flood).\n"
-            "If NOT a real-time disruption, output ONLY: null\n"
-            "Otherwise output ONLY valid JSON (no markdown) with keys:\n"
-            '{"event_type": "fog|closure|accident|landslide|snow|flood|smog|weather", '
-            '"road": "M-2 or N-5 or KKH or empty string", '
-            '"place_names": ["list", "of", "places"], '
-            '"status": "closed|reopened|accident|warning", '
-            '"start_time": "ISO string from published_at", '
-            '"source_url": "exact input source_url", '
-            '"source_name": "exact input source_name", '
-            '"quote": "verbatim phrase under 15 words from the input title/summary"}'
-        ),
-        output_key="parsed_json",
-    )
-
-    verifier_agent = LlmAgent(
-        name="VerifierAgent",
-        model=model_name,
-        tools=[lookup_tool],
-        instruction=(
-            "You are VerifierAgent. Read parsed_json from state:\n"
-            "{parsed_json}\n\n"
-            "If parsed_json is null, output ONLY: null\n"
-            "Otherwise, call lookup_watch_points_and_weather(road=..., place_names=...) to find matching "
-            "watch points and their latest weather observations.\n"
-            "Compare the news claim with the weather observation:\n"
-            "- Fog/smog closure with low visibility (<=2000m) or high PM2.5 (>=150) -> high confidence (75-95).\n"
-            "- Confirmed road closure/accident/landslide from a named source even with clear weather -> confidence 60-75, "
-            "and include 'unverified weather' in reason if weather is clear.\n"
-            "- If no watch point matches (matched_count == 0), output ONLY: null\n"
-            "Output ONLY valid JSON (no markdown) with keys:\n"
-            '{"point_ids": ["matched_point_id"], "type": "event_type", "status": "closed|reopened|accident|warning", '
-            '"confidence": 0-100, "weather_note": "short comparison using exact numbers from tool output", '
-            '"source_name": "...", "source_url": "...", "published_at": "..."}'
-        ),
-        output_key="verified_json",
-    )
-
-    briefing_agent = LlmAgent(
-        name="BriefingAgent",
-        model=model_name,
-        instruction=(
-            "You are BriefingAgent. Read verified_json from state:\n"
-            "{verified_json}\n\n"
-            "If verified_json is null, output ONLY: null\n"
-            "Write a short, factual alert card in English (reason_en) and Urdu (reason_ur) using ONLY "
-            "facts and numbers present in verified_json and parsed_json. Do NOT invent any cause, road, or number.\n"
-            "Output ONLY valid JSON (no markdown) with keys:\n"
-            '{"reason_en": "...", "reason_ur": "...", "source_name": "...", "source_url": "..."}'
-        ),
-        output_key="briefing_json",
-    )
-
-    return SequentialAgent(
-        name="SentinelPipeline",
-        sub_agents=[parser_agent, verifier_agent, briefing_agent],
-        description="Sequential Parser -> Verifier -> Briefing pipeline for Pakistan disruptions.",
-    )
-
-
-async def _run_article_async(
-    runner: InMemoryRunner,
-    article: dict[str, Any],
-) -> dict[str, Any]:
-    session = await runner.session_service.create_session(app_name="sentinel_pk", user_id="system")
-    prompt = json.dumps(
+    payload = [
         {
-            "title": article["title"],
-            "summary": article.get("summary", ""),
-            "source_name": article["source_name"],
-            "source_url": article["url"],
-            "published_at": article["published_at"],
-        },
-        ensure_ascii=False,
+            "dedup_key": inc["dedup_key"],
+            "title": inc["title"],
+            "category": inc["category"],
+            "severity": inc["severity"],
+            "status": inc["status"],
+            "location_text": inc.get("location_text") or "Pakistan",
+            "deaths": inc.get("deaths"),
+            "injured": inc.get("injured"),
+            "source_count": inc.get("source_count", 1),
+        }
+        for inc in incidents
+    ]
+
+    prompt = (
+        "Write factual 1-sentence alert summaries in English (reason_en) and natural Urdu in Arabic script "
+        "(reason_ur, NEVER Devanagari/Hindi) using ONLY the facts and numbers provided.\n"
+        "Return ONLY a JSON array: "
+        '[{"dedup_key": "...", "reason_en": "...", "reason_ur": "..."}]\n\n'
+        f"INCIDENTS:\n{json.dumps(payload, ensure_ascii=False)}"
     )
-    msg = types.Content(role="user", parts=[types.Part.from_text(text=prompt)])
-    async for _ev in runner.run_async(user_id="system", session_id=session.id, new_message=msg):
-        pass
-    final = await runner.session_service.get_session(
-        app_name="sentinel_pk", user_id="system", session_id=session.id
-    )
-    return dict(final.state) if final else {}
+
+    raw = call_fn(prompt) if call_fn is not None else _call_gemini_with_retry(prompt)
+    data = json.loads(_strip_json_fences(raw))
+    if not isinstance(data, list):
+        raise ValueError("Briefing batch did not return a JSON list")
+    return {
+        str(item["dedup_key"]): {
+            "reason_en": str(item.get("reason_en") or ""),
+            "reason_ur": str(item.get("reason_ur") or ""),
+        }
+        for item in data
+        if isinstance(item, dict) and "dedup_key" in item
+    }
 
 
-async def _run_with_retry_async(
-    article: dict[str, Any],
-    primary_runner: Any,
-    get_fallback_runner: Callable[[], Any],
-    run_fn: Callable[[Any, dict[str, Any]], Any] = _run_article_async,
-    sleep_fn: Callable[[float], Any] = asyncio.sleep,
-    backoffs: tuple[int, ...] = RETRY_BACKOFFS,
-) -> dict[str, Any]:
-    """Retry up to 5 times with exponential backoff; fall back to lite model after 3 failures."""
-    last_exc: Exception | None = None
-    for attempt, delay in enumerate(backoffs, start=1):
-        runner = primary_runner if attempt <= PRIMARY_ATTEMPTS else get_fallback_runner()
-        try:
-            return await run_fn(runner, article)
-        except Exception as exc:
-            last_exc = exc
-            model_used = MODEL_NAME if attempt <= PRIMARY_ATTEMPTS else FALLBACK_MODEL_NAME
-            logger.warning(
-                "Attempt %d/%d (%s) failed for '%s': %s",
-                attempt,
-                len(backoffs),
-                model_used,
-                article["title"][:50],
-                exc,
-            )
-            if attempt < len(backoffs):
-                await sleep_fn(delay)
-    assert last_exc is not None
-    raise last_exc
-
-
-def process_articles_with_agents(
+def process_incidents_pipeline(
     articles: list[dict[str, Any]],
-    max_articles: int = 10,
     db_path: Path = DEFAULT_DB_PATH,
-    run_fn: Callable[[Any, dict[str, Any]], Any] = _run_article_async,
-    sleep_fn: Callable[[float], Any] = asyncio.sleep,
+    classify_fn: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    brief_fn: Callable[[list[dict[str, Any]]], dict[str, dict[str, str]]] | None = None,
 ) -> dict[str, Any]:
-    """Run the 3-agent ADK pipeline on up to max_articles and persist verified events."""
-    batch = articles[:max_articles]
-    if not batch:
-        return {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0, "failed": 0}
+    """Batch-classify, deduplicate, geocode, score severity, brief, check, and store incidents."""
+    stats = {"processed": 0, "incidents_saved": 0, "dropped": 0, "failed_batches": 0}
+    if not articles:
+        return stats
 
-    primary_pipeline = build_sequential_pipeline(db_path=db_path, model_name=MODEL_NAME)
-    primary_runner = InMemoryRunner(agent=primary_pipeline, app_name="sentinel_pk")
-    fallback_runner_box: list[Any] = []
-
-    def get_fallback_runner():
-        if not fallback_runner_box:
-            fb_pipeline = build_sequential_pipeline(db_path=db_path, model_name=FALLBACK_MODEL_NAME)
-            fallback_runner_box.append(InMemoryRunner(agent=fb_pipeline, app_name="sentinel_pk"))
-        return fallback_runner_box[0]
-
-    stats = {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0, "failed": 0}
+    watch_points = load_watch_points()
+    sev_cfg = load_severity_config()
     now = datetime.now(timezone.utc)
     now_iso = now.replace(microsecond=0).isoformat()
-    expires_iso = (now + timedelta(hours=EVENT_TTL_HOURS)).replace(microsecond=0).isoformat()
+    expires_iso = (now + timedelta(hours=INCIDENT_TTL_HOURS)).replace(microsecond=0).isoformat()
 
-    async def _run_batch():
-        for article in batch:
-            stats["processed"] += 1
-            title_short = article["title"][:70]
-            try:
-                state = await _run_with_retry_async(
-                    article,
-                    primary_runner,
-                    get_fallback_runner,
-                    run_fn=run_fn,
-                    sleep_fn=sleep_fn,
-                )
-            except Exception as exc:
-                stats["failed"] += 1
-                logger.warning("ADK pipeline failed after retries for '%s': %s", title_short, exc)
-                log_agent_activity("Pipeline", f"Process: {title_short}", f"failed (will retry): {exc}", db_path=db_path)
-                continue
+    classified_incidents: list[dict[str, Any]] = []
 
-            parsed = parse_json_block(state.get("parsed_json"))
-            if not parsed:
-                log_agent_activity("ParserAgent", title_short, "ignored (not a disruption)", db_path=db_path)
-                mark_article_processed(
-                    article["url"], article["title"], article["source_name"], article["published_at"],
-                    "ignored", db_path=db_path,
-                )
-                continue
-
+    for start in range(0, len(articles), BATCH_SIZE):
+        chunk = articles[start : start + BATCH_SIZE]
+        try:
+            cls_items = classify_fn(chunk) if classify_fn is not None else classify_headlines_batch(chunk)
+        except Exception as exc:
+            stats["failed_batches"] += 1
+            logger.warning("Batch classification failed (%d items): %s", len(chunk), exc)
             log_agent_activity(
-                "ParserAgent",
-                title_short,
-                f"{parsed.get('status')} | {parsed.get('road') or 'no road'} | {parsed.get('place_names')}",
+                "ClassifierBatch",
+                f"Batch of {len(chunk)} headlines",
+                f"failed (will retry): {exc}",
                 db_path=db_path,
             )
+            continue
 
-            verified = parse_json_block(state.get("verified_json"))
-            if not verified or not verified.get("point_ids"):
-                log_agent_activity("VerifierAgent", title_short, "no matching watch point within 30 km", db_path=db_path)
+        stats["processed"] += len(chunk)
+        inc_count = sum(1 for c in cls_items if c.get("is_incident"))
+        log_agent_activity(
+            "ClassifierBatch",
+            f"Classified {len(chunk)} headlines",
+            f"{inc_count} incident(s) in scope",
+            db_path=db_path,
+        )
+
+        for item in cls_items:
+            if item.get("is_incident"):
+                classified_incidents.append(item)
+            else:
                 mark_article_processed(
-                    article["url"], article["title"], article["source_name"], article["published_at"],
-                    "no_point_match", db_path=db_path,
+                    item["url"], item["title"], item["source_name"], item["published_at"],
+                    "excluded", db_path=db_path,
                 )
-                continue
 
-            conf = int(verified.get("confidence", 0))
-            log_agent_activity(
-                "VerifierAgent",
-                f"Matched {len(verified['point_ids'])} point(s)",
-                f"confidence={conf}, status={verified.get('status')}",
-                db_path=db_path,
-            )
+    if not classified_incidents:
+        return stats
 
-            # Handle "reopened" immediately
-            if str(verified.get("status", "")).lower() == "reopened":
-                closed_count = deactivate_events_for_points(verified["point_ids"], db_path=db_path)
-                stats["reopened"] += closed_count
-                log_agent_activity(
-                    "VerifierAgent",
-                    f"Reopened: {verified['point_ids']}",
-                    f"cleared {closed_count} active event(s)",
-                    db_path=db_path,
-                )
-                mark_article_processed(
-                    article["url"], article["title"], article["source_name"], article["published_at"],
-                    "reopened", db_path=db_path,
-                )
-                continue
+    deduped = dedup_incidents(classified_incidents)
+    log_agent_activity(
+        "Deduplicator",
+        f"Grouped {len(classified_incidents)} items",
+        f"{len(deduped)} unique incident(s)",
+        db_path=db_path,
+    )
 
-            briefing = parse_json_block(state.get("briefing_json"))
-            ok, reason = check_briefing_card(briefing, verified, article["url"])
-            if not ok:
-                stats["dropped"] += 1
-                log_agent_activity("Checker", title_short, f"DROPPED: {reason}", db_path=db_path)
-                mark_article_processed(
-                    article["url"], article["title"], article["source_name"], article["published_at"],
-                    f"dropped:{reason}", db_path=db_path,
-                )
-                continue
+    for inc in deduped:
+        geo = geocode_incident_location(inc["location_text"], watch_points, db_path=db_path)
+        inc.update(geo)
+        inc["severity"] = compute_severity(
+            inc["category"],
+            inc.get("deaths"),
+            inc.get("injured"),
+            inc["confirmed"],
+            status=inc["status"],
+            config=sev_cfg,
+        )
 
-            log_agent_activity("BriefingAgent", title_short, "EN/UR card verified by Checker", db_path=db_path)
-            for pid in verified["point_ids"]:
-                save_event(
-                    {
-                        "point_id": pid,
-                        "type": verified.get("type") or parsed.get("event_type") or "disruption",
-                        "status": verified.get("status") or parsed.get("status") or "closed",
-                        "confidence": conf,
-                        "reason_en": briefing["reason_en"],
-                        "reason_ur": briefing["reason_ur"],
-                        "source_name": article["source_name"],
-                        "source_url": article["url"],
-                        "published_at": article["published_at"],
-                        "created_at": now_iso,
-                        "expires_at": expires_iso,
-                        "is_replay": bool(article.get("is_replay")),
-                        "active": True,
-                    },
-                    db_path=db_path,
-                )
-                stats["events_saved"] += 1
+    try:
+        briefings = brief_fn(deduped) if brief_fn is not None else generate_briefing_batch(deduped)
+    except Exception as exc:
+        stats["failed_batches"] += 1
+        logger.warning("Briefing batch failed: %s", exc)
+        log_agent_activity("BriefingAgent", f"Brief {len(deduped)} incidents", f"failed: {exc}", db_path=db_path)
+        return stats
 
+    for inc in deduped:
+        card = briefings.get(inc["dedup_key"])
+        ok, reason = check_incident_card(card, inc)
+        if not ok:
+            stats["dropped"] += 1
+            log_agent_activity("Checker", inc["title"][:60], f"DROPPED: {reason}", db_path=db_path)
+            continue
+
+        upsert_incident(
+            {
+                "dedup_key": inc["dedup_key"],
+                "title": inc["title"],
+                "category": inc["category"],
+                "severity": inc["severity"],
+                "status": inc["status"],
+                "location_text": inc["location_text"],
+                "lat": inc["lat"],
+                "lon": inc["lon"],
+                "national": inc["national"],
+                "nearest_point_id": inc["nearest_point_id"],
+                "deaths": inc.get("deaths"),
+                "injured": inc.get("injured"),
+                "confirmed": inc["confirmed"],
+                "source_count": inc["source_count"],
+                "sources_json": json.dumps(inc["sources"], ensure_ascii=False),
+                "reason_en": card["reason_en"],
+                "reason_ur": card["reason_ur"],
+                "published_at": inc["published_at"],
+                "created_at": now_iso,
+                "expires_at": expires_iso,
+                "is_replay": inc["is_replay"],
+                "active": True,
+            },
+            db_path=db_path,
+        )
+        stats["incidents_saved"] += 1
+        for src in inc["sources"]:
             mark_article_processed(
-                article["url"], article["title"], article["source_name"], article["published_at"],
-                f"saved:{stats['events_saved']}", db_path=db_path,
+                src["url"], src["title"], src["name"], src["published_at"],
+                f"saved:{inc['dedup_key']}", db_path=db_path,
             )
 
-    asyncio.run(_run_batch())
+    log_agent_activity(
+        "Briefing+Checker",
+        f"Verified {stats['incidents_saved']}/{len(deduped)} incidents",
+        f"dropped={stats['dropped']}",
+        db_path=db_path,
+    )
     return stats
+
+
+def sync_usgs_earthquakes(
+    quakes: list[dict[str, Any]],
+    db_path: Path = DEFAULT_DB_PATH,
+) -> int:
+    """Persist USGS M2.5+ earthquakes directly as confirmed earthquake_disaster incidents (no Gemini)."""
+    if not quakes:
+        return 0
+    watch_points = load_watch_points()
+    sev_cfg = load_severity_config()
+    now = datetime.now(timezone.utc)
+    now_iso = now.replace(microsecond=0).isoformat()
+    expires_iso = (now + timedelta(days=USGS_TTL_DAYS)).replace(microsecond=0).isoformat()
+
+    saved = 0
+    for q in quakes:
+        mag = q["mag"]
+        sev = compute_severity("earthquake_disaster", None, None, True, mag=mag, config=sev_cfg)
+        nearest_id = None
+        best_dist = 50.0
+        for wp in watch_points:
+            d = haversine_km(q["lat"], q["lon"], float(wp["lat"]), float(wp["lon"]))
+            if d <= best_dist:
+                best_dist = d
+                nearest_id = wp["id"]
+
+        upsert_incident(
+            {
+                "dedup_key": f"usgs_{q['usgs_id']}",
+                "title": f"M{mag:.1f} Earthquake — {q['place']}",
+                "category": "earthquake_disaster",
+                "severity": sev,
+                "status": "ongoing",
+                "location_text": q["place"],
+                "lat": q["lat"],
+                "lon": q["lon"],
+                "national": False,
+                "nearest_point_id": nearest_id,
+                "deaths": None,
+                "injured": None,
+                "confirmed": True,
+                "source_count": 1,
+                "sources_json": json.dumps(
+                    [{"name": "USGS", "url": q["url"], "published_at": q["published_at"], "title": q["place"]}],
+                    ensure_ascii=False,
+                ),
+                "reason_en": f"USGS reported a magnitude {mag:.1f} earthquake near {q['place']}.",
+                "reason_ur": f"امریکی جیولوجیکل سروے کے مطابق {q['place']} کے قریب {mag:.1f} شدت کا زلزلہ ریکارڈ کیا گیا۔",
+                "published_at": q["published_at"],
+                "created_at": now_iso,
+                "expires_at": expires_iso,
+                "is_replay": False,
+                "active": True,
+            },
+            db_path=db_path,
+        )
+        saved += 1
+
+    log_agent_activity("USGSFeed", f"Synced {saved} M2.5+ earthquake(s)", "no Gemini used", db_path=db_path)
+    return saved
