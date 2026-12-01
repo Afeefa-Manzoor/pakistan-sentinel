@@ -1,0 +1,157 @@
+"""Phase 3 pytest suite: batching, dedup, severity, confirmation, Devanagari check, national ticker."""
+
+from datetime import datetime, timedelta, timezone
+
+from agents import (
+    check_incident_card,
+    compute_severity,
+    dedup_incidents,
+    geocode_incident_location,
+    process_incidents_pipeline,
+)
+from db import get_incidents, init_db, is_article_processed
+
+
+NOW = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def test_batch_failure_does_not_mark_processed(tmp_path):
+    db_file = tmp_path / "batch_fail.db"
+    init_db(db_file)
+    articles = [
+        {
+            "title": "Dense fog closes M-2 near Lahore",
+            "url": "https://www.dawn.com/news/1",
+            "source_name": "Dawn",
+            "published_at": NOW.isoformat(),
+            "summary": "Fog",
+            "is_replay": False,
+        }
+    ]
+
+    def fail_batch(_chunk):
+        raise RuntimeError("503 UNAVAILABLE")
+
+    stats = process_incidents_pipeline(articles, db_path=db_file, classify_fn=fail_batch)
+    assert stats["failed_batches"] == 1
+    assert not is_article_processed("https://www.dawn.com/news/1", db_path=db_file)
+
+
+def test_dedup_and_confirmation_two_outlets():
+    items = [
+        {
+            "is_incident": True,
+            "title": "Dense fog closes M-2 motorway near Lahore",
+            "url": "https://www.dawn.com/1",
+            "source_name": "Dawn",
+            "published_at": NOW.isoformat(),
+            "category": "road_traffic",
+            "location_text": "Lahore",
+            "status": "closed",
+            "deaths": None,
+            "injured": None,
+        },
+        {
+            "is_incident": True,
+            "title": "Dense fog forces closure of M-2 motorway near Lahore",
+            "url": "https://www.geo.tv/2",
+            "source_name": "Geo News",
+            "published_at": (NOW + timedelta(hours=1)).isoformat(),
+            "category": "road_traffic",
+            "location_text": "Lahore",
+            "status": "closed",
+            "deaths": None,
+            "injured": None,
+        },
+        {
+            "is_incident": True,
+            "title": "Fire breaks out in Karachi factory",
+            "url": "https://arynews.tv/3",
+            "source_name": "ARY News",
+            "published_at": NOW.isoformat(),
+            "category": "accident_fire",
+            "location_text": "Karachi",
+            "status": "ongoing",
+            "deaths": 1,
+            "injured": 3,
+        },
+    ]
+    merged = dedup_incidents(items)
+    assert len(merged) == 2
+    m2 = [m for m in merged if m["location_text"] == "Lahore"][0]
+    khi = [m for m in merged if m["location_text"] == "Karachi"][0]
+    assert m2["confirmed"] is True
+    assert m2["source_count"] == 2
+    assert khi["confirmed"] is False
+    assert khi["source_count"] == 1
+
+
+def test_severity_mapping_from_config():
+    assert compute_severity("accident_fire", deaths=6, injured=0, confirmed=True) == "critical"
+    assert compute_severity("earthquake_disaster", deaths=0, injured=0, confirmed=True, mag=5.8) == "critical"
+    assert compute_severity("road_traffic", deaths=1, injured=2, confirmed=False) == "serious"
+    assert compute_severity("weather_hazard", deaths=0, injured=0, confirmed=True) == "serious"
+    assert compute_severity("civic", deaths=0, injured=0, confirmed=False) == "notable"
+    assert compute_severity("national_milestone", deaths=0, injured=0, confirmed=True) == "info"
+
+
+def test_checker_rejects_devanagari_in_urdu():
+    inc = {"sources": [{"name": "Dawn", "url": "https://www.dawn.com/1"}], "deaths": 2}
+    bad_card = {
+        "reason_en": "2 people died in a road accident.",
+        "reason_ur": "सड़क हादसे में 2 लोगों की मौत हो गई।",
+    }
+    ok, msg = check_incident_card(bad_card, inc)
+    assert not ok
+    assert "Devanagari" in msg
+
+    good_card = {
+        "reason_en": "2 people died in a road accident.",
+        "reason_ur": "ٹریفک حادثے میں 2 افراد جاں بحق ہو گئے۔",
+    }
+    ok2, _ = check_incident_card(good_card, inc)
+    assert ok2
+
+
+def test_national_ticker_rule(tmp_path):
+    db_file = tmp_path / "national.db"
+    init_db(db_file)
+    geo = geocode_incident_location("Pakistan", [], db_path=db_file, geocode_fn=None)
+    assert geo["national"] is True
+    assert geo["lat"] is None
+
+    articles = [
+        {
+            "title": "SUPARCO launches new remote sensing satellite",
+            "url": "https://www.dawn.com/sat",
+            "source_name": "Dawn",
+            "published_at": NOW.isoformat(),
+            "summary": "National milestone.",
+            "is_replay": False,
+        }
+    ]
+    process_incidents_pipeline(
+        articles,
+        db_path=db_file,
+        classify_fn=lambda items: [
+            {
+                **items[0],
+                "is_incident": True,
+                "category": "national_milestone",
+                "location_text": "Pakistan",
+                "status": "ongoing",
+                "deaths": None,
+                "injured": None,
+            }
+        ],
+        brief_fn=lambda incs: {
+            incs[0]["dedup_key"]: {
+                "reason_en": "Pakistan launched a new remote sensing satellite.",
+                "reason_ur": "پاکستان نے نیا ریموٹ سینسنگ سیٹلائٹ لانچ کر دیا۔",
+            }
+        },
+    )
+    rows = get_incidents(include_replay=False, now_iso=NOW.isoformat(), db_path=db_file)
+    assert len(rows) == 1
+    assert rows[0]["national"] == 1
+    assert rows[0]["lat"] is None
