@@ -91,6 +91,54 @@ def init_db(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 result TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS incidents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dedup_key TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                status TEXT NOT NULL,
+                location_text TEXT NOT NULL DEFAULT '',
+                lat REAL,
+                lon REAL,
+                national INTEGER NOT NULL DEFAULT 0,
+                nearest_point_id TEXT,
+                deaths INTEGER,
+                injured INTEGER,
+                confirmed INTEGER NOT NULL DEFAULT 0,
+                source_count INTEGER NOT NULL DEFAULT 1,
+                sources_json TEXT NOT NULL,
+                reason_en TEXT NOT NULL,
+                reason_ur TEXT NOT NULL,
+                published_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                is_replay INTEGER NOT NULL DEFAULT 0,
+                active INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_incidents_active
+                ON incidents(active, is_replay, expires_at);
+
+            CREATE TABLE IF NOT EXISTS source_health (
+                source_name TEXT PRIMARY KEY,
+                feed_url TEXT NOT NULL,
+                last_fetch_at TEXT,
+                last_success_at TEXT,
+                newest_item_at TEXT,
+                items_found INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                error_message TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS geocode_cache (
+                place_key TEXT PRIMARY KEY,
+                lat REAL,
+                lon REAL,
+                matched_name TEXT NOT NULL DEFAULT '',
+                cached_at TEXT NOT NULL
+            );
             """
         )
 
@@ -374,6 +422,168 @@ def get_latest_points_with_status(
                     LIMIT 1
                 )
             ORDER BY p.id
+            """,
+            (ts,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_source_health(entry: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    """Record latest fetch status and newest item timestamp for an RSS/API source."""
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO source_health (
+                source_name, feed_url, last_fetch_at, last_success_at,
+                newest_item_at, items_found, status, error_message
+            ) VALUES (
+                :source_name, :feed_url, :last_fetch_at, :last_success_at,
+                :newest_item_at, :items_found, :status, :error_message
+            )
+            ON CONFLICT(source_name) DO UPDATE SET
+                feed_url = excluded.feed_url,
+                last_fetch_at = excluded.last_fetch_at,
+                last_success_at = COALESCE(excluded.last_success_at, source_health.last_success_at),
+                newest_item_at = COALESCE(excluded.newest_item_at, source_health.newest_item_at),
+                items_found = excluded.items_found,
+                status = excluded.status,
+                error_message = excluded.error_message
+            """,
+            entry,
+        )
+
+
+def get_source_health(db_path: str | Path = DEFAULT_DB_PATH) -> list[dict[str, Any]]:
+    """Return source health records ordered by source_name."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM source_health ORDER BY source_name"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_cached_geocode(place_key: str, db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any] | None:
+    """Look up a cached geocoding result by normalized place_key."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT place_key, lat, lon, matched_name FROM geocode_cache WHERE place_key = ?",
+            (place_key,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def save_cached_geocode(
+    place_key: str,
+    lat: float | None,
+    lon: float | None,
+    matched_name: str = "",
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> None:
+    """Cache a geocoding lookup result (including negative misses as NULL)."""
+    now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO geocode_cache (place_key, lat, lon, matched_name, cached_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (place_key, lat, lon, matched_name, now_iso),
+        )
+
+
+def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) -> int:
+    """Insert or update a deduplicated incident by dedup_key."""
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO incidents (
+                dedup_key, title, category, severity, status, location_text,
+                lat, lon, national, nearest_point_id, deaths, injured,
+                confirmed, source_count, sources_json, reason_en, reason_ur,
+                published_at, created_at, expires_at, is_replay, active
+            ) VALUES (
+                :dedup_key, :title, :category, :severity, :status, :location_text,
+                :lat, :lon, :national, :nearest_point_id, :deaths, :injured,
+                :confirmed, :source_count, :sources_json, :reason_en, :reason_ur,
+                :published_at, :created_at, :expires_at, :is_replay, :active
+            )
+            ON CONFLICT(dedup_key) DO UPDATE SET
+                severity = excluded.severity,
+                status = excluded.status,
+                deaths = COALESCE(excluded.deaths, incidents.deaths),
+                injured = COALESCE(excluded.injured, incidents.injured),
+                confirmed = MAX(incidents.confirmed, excluded.confirmed),
+                source_count = MAX(incidents.source_count, excluded.source_count),
+                sources_json = excluded.sources_json,
+                reason_en = excluded.reason_en,
+                reason_ur = excluded.reason_ur,
+                published_at = MAX(incidents.published_at, excluded.published_at),
+                expires_at = MAX(incidents.expires_at, excluded.expires_at),
+                active = excluded.active
+            """,
+            {
+                "dedup_key": inc["dedup_key"],
+                "title": inc["title"],
+                "category": inc["category"],
+                "severity": inc["severity"],
+                "status": inc["status"],
+                "location_text": inc.get("location_text") or "",
+                "lat": inc.get("lat"),
+                "lon": inc.get("lon"),
+                "national": 1 if inc.get("national") else 0,
+                "nearest_point_id": inc.get("nearest_point_id"),
+                "deaths": inc.get("deaths"),
+                "injured": inc.get("injured"),
+                "confirmed": 1 if inc.get("confirmed") else 0,
+                "source_count": int(inc.get("source_count", 1)),
+                "sources_json": inc["sources_json"],
+                "reason_en": inc["reason_en"],
+                "reason_ur": inc["reason_ur"],
+                "published_at": inc["published_at"],
+                "created_at": inc["created_at"],
+                "expires_at": inc["expires_at"],
+                "is_replay": 1 if inc.get("is_replay") else 0,
+                "active": 1 if inc.get("active", True) else 0,
+            },
+        )
+        return int(cur.lastrowid)
+
+
+def get_incidents(
+    include_replay: bool = False,
+    now_iso: str | None = None,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Return active incidents (live only by default, or including replay when requested)."""
+    ts = now_iso or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE incidents SET active = 0 WHERE active = 1 AND expires_at <= ?",
+            (ts,),
+        )
+        replay_clause = "" if include_replay else "AND i.is_replay = 0"
+        rows = conn.execute(
+            f"""
+            SELECT i.*, p.name AS nearby_point_name,
+                   o.colour AS nearby_colour, o.reason AS nearby_reason,
+                   o.temperature_c AS nearby_temp_c, o.visibility_m AS nearby_visibility_m,
+                   o.wind_kmh AS nearby_wind_kmh, o.pm2_5 AS nearby_pm2_5
+            FROM incidents i
+            LEFT JOIN points p ON p.id = i.nearest_point_id
+            LEFT JOIN observations o ON o.id = (
+                SELECT o2.id FROM observations o2
+                WHERE o2.point_id = i.nearest_point_id
+                ORDER BY o2.id DESC LIMIT 1
+            )
+            WHERE i.active = 1 AND i.expires_at > ? {replay_clause}
+            ORDER BY
+                CASE i.severity
+                    WHEN 'critical' THEN 1
+                    WHEN 'serious' THEN 2
+                    WHEN 'notable' THEN 3
+                    ELSE 4
+                END,
+                i.published_at DESC
             """,
             (ts,),
         ).fetchall()

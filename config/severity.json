@@ -1,0 +1,29 @@
+{
+  "_comment": "PLACEHOLDER SEVERITY THRESHOLDS — TODO: Calibrate with NDMA/PDMA/NHMP historical incident records.",
+  "thresholds_status": "PLACEHOLDER",
+  "critical": {
+    "min_deaths": 5,
+    "min_injured": 15,
+    "earthquake_min_mag": 5.5
+  },
+  "serious": {
+    "min_deaths": 1,
+    "min_injured": 1,
+    "earthquake_min_mag": 4.5,
+    "corroborated_categories": [
+      "weather_hazard",
+      "road_traffic",
+      "earthquake_disaster",
+      "accident_fire",
+      "security",
+      "health"
+    ]
+  },
+  "info_categories": [
+    "national_milestone"
+  ],
+  "resolved_statuses": [
+    "reopened",
+    "resolved"
+  ]
+}
