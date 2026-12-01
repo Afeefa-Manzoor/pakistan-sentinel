@@ -1,7 +1,8 @@
-"""FastAPI backend and 15-minute scheduler for Sentinel PK (Phase 1 + Phase 2)."""
+"""FastAPI backend and 15-minute scheduler for Sentinel PK (Phase 3 Incident Desk)."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -12,23 +13,25 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agents import process_articles_with_agents
+from agents import process_incidents_pipeline, sync_usgs_earthquakes
 from db import (
     DEFAULT_DB_PATH,
     get_active_events,
+    get_incidents,
     get_latest_points_with_status,
     get_recent_activity,
+    get_source_health,
     init_db,
     log_agent_activity,
     save_observations,
     upsert_points,
 )
 from fetch_weather import fetch_weather_for_points, load_watch_points
-from news import fetch_recent_news, load_replay_articles
+from news import fetch_recent_news, fetch_usgs_earthquakes, load_replay_articles
 from rules import classify_point, load_profiles
 
 load_dotenv()
@@ -40,44 +43,46 @@ BASE_DIR = Path(__file__).resolve().parent
 WATCH_POINTS_CSV = BASE_DIR / "data" / "watch_points.csv"
 STATIC_DIR = BASE_DIR / "static"
 REFRESH_INTERVAL_MINUTES = 15
-MAX_ARTICLES_PER_CYCLE = 10
+MAX_ARTICLES_PER_CYCLE = 40
 
 _last_refresh_utc: str | None = None
 _refresh_lock = threading.Lock()
 
 
 def refresh_news_and_agents(db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any]:
-    """Fetch RSS news (and replay articles if REPLAY=1) and run the 3-agent ADK pipeline."""
+    """Fetch USGS quakes + 24h RSS news (and replay if REPLAY=1) and run batch pipeline."""
+    quakes = fetch_usgs_earthquakes(db_path=db_path)
+    usgs_saved = sync_usgs_earthquakes(quakes, db_path=db_path)
+
     replay_enabled = os.getenv("REPLAY", "").strip() == "1"
     articles: list[dict[str, Any]] = []
-
     if replay_enabled:
         replay_items = load_replay_articles(max_articles=4, db_path=db_path)
         articles.extend(replay_items)
-        log_agent_activity(
-            "NewsFetcher",
-            "REPLAY=1 mode active",
-            f"loaded {len(replay_items)} real past article(s)",
-            db_path=db_path,
-        )
+        if replay_items:
+            log_agent_activity(
+                "NewsFetcher",
+                "REPLAY=1 mode active",
+                f"loaded {len(replay_items)} real past article(s)",
+                db_path=db_path,
+            )
 
     live_articles, feed_status = fetch_recent_news(
         max_articles=MAX_ARTICLES_PER_CYCLE,
+        hours=24,
         db_path=db_path,
     )
     ok_feeds = [name for name, st in feed_status.items() if st.startswith("ok")]
     log_agent_activity(
         "NewsFetcher",
         f"Polled {len(feed_status)} RSS feeds ({', '.join(ok_feeds) or 'none ok'})",
-        f"{len(live_articles)} new keyword-matched article(s)",
+        f"{len(live_articles)} new 24h article(s)",
         db_path=db_path,
     )
 
     combined = (articles + live_articles)[:MAX_ARTICLES_PER_CYCLE]
-    if not combined:
-        return {"processed": 0, "events_saved": 0, "reopened": 0, "dropped": 0, "feeds": feed_status}
-
-    stats = process_articles_with_agents(combined, max_articles=MAX_ARTICLES_PER_CYCLE, db_path=db_path)
+    stats = process_incidents_pipeline(combined, db_path=db_path)
+    stats["usgs_saved"] = usgs_saved
     stats["feeds"] = feed_status
     return stats
 
@@ -86,7 +91,7 @@ def refresh_all_points(
     csv_path: Path = WATCH_POINTS_CSV,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
-    """Fetch live weather + run news/agent pipeline, storing all results in SQLite."""
+    """Fetch live weather + run USGS/RSS/Gemini incident pipeline."""
     global _last_refresh_utc
     with _refresh_lock:
         points = load_watch_points(csv_path)
@@ -128,7 +133,7 @@ def refresh_all_points(
         try:
             agent_stats = refresh_news_and_agents(db_path=db_path)
         except Exception as exc:
-            logger.warning("Agent cycle failed: %s", exc)
+            logger.warning("Incident cycle failed: %s", exc)
             agent_stats = {"error": str(exc)}
 
         _last_refresh_utc = now.replace(microsecond=0).isoformat()
@@ -185,7 +190,7 @@ async def lifespan(_app: FastAPI):
         scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="Sentinel PK", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Sentinel PK", version="0.3.0", lifespan=lifespan)
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -211,14 +216,46 @@ def health():
 
 @app.post("/api/refresh")
 def trigger_refresh():
-    """Manually trigger an immediate weather + news/agents refresh cycle."""
+    """Manually trigger an immediate weather + incident refresh cycle."""
     return refresh_all_points()
 
 
 @app.get("/api/events")
 def api_events():
-    """Return active (non-expired) disruption events."""
+    """Return legacy Phase 2 events."""
     return {"events": get_active_events()}
+
+
+@app.get("/api/incidents")
+def api_incidents(replay: bool = Query(default=False)):
+    """Return active map incidents + national ticker items (hides replay unless replay=true)."""
+    rows = get_incidents(include_replay=replay)
+    map_items: list[dict[str, Any]] = []
+    national_items: list[dict[str, Any]] = []
+    sev_counts = {"critical": 0, "serious": 0, "notable": 0, "info": 0}
+
+    for r in rows:
+        r["sources"] = json.loads(r.pop("sources_json", "[]"))
+        sev_counts[r["severity"]] = sev_counts.get(r["severity"], 0) + 1
+        if r.get("national") or r.get("lat") is None or r.get("lon") is None:
+            national_items.append(r)
+        else:
+            map_items.append(r)
+
+    return {
+        "incidents": map_items,
+        "national": national_items,
+        "counts": sev_counts,
+        "total": len(rows),
+        "replay": replay,
+        "last_checked": _last_refresh_utc,
+    }
+
+
+@app.get("/api/sources")
+def api_sources():
+    """Return RSS & USGS source health status."""
+    return {"sources": get_source_health()}
 
 
 @app.get("/api/activity")
@@ -229,7 +266,7 @@ def api_activity():
 
 @app.get("/api/points")
 def get_points():
-    """Return all watch points as a GeoJSON FeatureCollection with status and citation."""
+    """Return all watch points (Conditions layer) as a GeoJSON FeatureCollection."""
     config = load_profiles()
     now = datetime.now(timezone.utc)
     rows = get_latest_points_with_status(now_iso=now.replace(microsecond=0).isoformat())
@@ -254,23 +291,7 @@ def get_points():
             if row["fetched_at"]
             else None
         )
-        event = (
-            {
-                "id": row["event_id"],
-                "type": row["event_type"],
-                "status": row["event_status"],
-                "confidence": row["event_confidence"],
-                "reason_en": row["event_reason_en"],
-                "reason_ur": row["event_reason_ur"],
-                "source_name": row["event_source_name"],
-                "source_url": row["event_source_url"],
-                "published_at": row["event_published_at"],
-                "is_replay": bool(row["event_is_replay"]),
-            }
-            if row.get("event_id")
-            else None
-        )
-        status = classify_point(row, obs, config, confirmed_event=event, now=now)
+        status = classify_point(row, obs, config, confirmed_event=None, now=now)
         counts[status["colour"]] = counts.get(status["colour"], 0) + 1
         if latest_checked is None and row["obs_checked_at"]:
             latest_checked = row["obs_checked_at"]
@@ -293,12 +314,7 @@ def get_points():
                     "check": row["check_flag"],
                     "colour": status["colour"],
                     "reason": status["reason"],
-                    "reason_ur": event["reason_ur"] if event else None,
-                    "confidence": event["confidence"] if event else None,
                     "source": status["source"],
-                    "source_url": event["source_url"] if event else None,
-                    "is_replay": event["is_replay"] if event else False,
-                    "event_published_at": event["published_at"] if event else None,
                     "checked_at": status["checked_at"],
                     "temperature_c": row["temperature_c"],
                     "humidity_pct": row["humidity_pct"],
@@ -317,7 +333,6 @@ def get_points():
             "last_updated": latest_checked,
             "total": len(features),
             "counts": counts,
-            "replay_mode": os.getenv("REPLAY", "").strip() == "1",
         },
         "features": features,
     }
