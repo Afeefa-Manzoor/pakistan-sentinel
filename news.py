@@ -37,7 +37,8 @@ KEYWORD_PATTERN = re.compile(
     r"\b("
     r"fog|smog|motorway|m-?1|m-?2|m-?3|m-?4|m-?5|m-?11|n-?5|nhmp|"
     r"kkh|karakoram\s+highway|babusar|lowari|"
-    r"closed|closure|reopened|reopen|accident|pileup|landslide|snow|blocked|flood"
+    r"closed|closure|reopened|reopen|accident|pileup|landslide|snow|blocked|"
+    r"flood|flooding|rain|rainfall|cloudburst|monsoon|glacier|glof|heatwave|heatstroke|dengue|drought"
     r")\b",
     re.IGNORECASE,
 )

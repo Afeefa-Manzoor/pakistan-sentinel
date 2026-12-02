@@ -356,4 +356,31 @@ def test_part_c_impact_classifier_rules_and_guard(tmp_path):
     assert saved[0]["title"] == "Roads closed in Islamabad for protest march"
 
 
+def test_flood_and_heat_keywords_kept():
+    from news import KEYWORD_PATTERN, load_replay_articles, matches_keywords
+
+    # Verify all required keywords are covered
+    required_keywords = [
+        "flood", "flooding", "rain", "rainfall", "cloudburst", "monsoon",
+        "glacier", "GLOF", "landslide", "heatwave", "heatstroke", "dengue", "drought",
+    ]
+    for kw in required_keywords:
+        assert KEYWORD_PATTERN.search(f"Alert regarding {kw} across region") is not None, f"Failed keyword: {kw}"
+
+    # 3 real past flood headlines from replay data
+    real_flood_headlines = [
+        "Record rain, flash floods and landslides kill dozens across Pakistan",
+        "PMD warns of urban flooding as fresh monsoon rains batter major cities",
+        "Heavy rain, thunderstorms forecast across Punjab & KP; flood, landslide alert",
+    ]
+    for title in real_flood_headlines:
+        assert matches_keywords(title) is True, f"Real headline not kept: {title}"
+
+    # Verify presence in replay dataset
+    replay_items = load_replay_articles(max_articles=10)
+    matched_replay = [r for r in replay_items if r["title"] in real_flood_headlines]
+    assert len(matched_replay) == 3
+
+
+
 
