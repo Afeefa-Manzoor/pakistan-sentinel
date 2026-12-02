@@ -304,3 +304,56 @@ def test_refresh_lock_prevents_overlap():
         app_mod._refresh_lock.release()
 
 
+def test_part_c_impact_classifier_rules_and_guard(tmp_path):
+    from agents import passes_impact_guard
+
+    # 1) Arrest/detention of party leader without public disruption -> excluded
+    assert passes_impact_guard("JUI-F leader detained under 3-MPO")[0] is False
+    # 2) Political accusation -> excluded
+    assert passes_impact_guard("MNA accuses former JUI-F chief")[0] is False
+    # 3) Explainer / feature -> excluded
+    assert passes_impact_guard("What is rhabdomyolysis? Two young marathon deaths spark renewed warning")[0] is False
+    # 4) Protest march that closes roads -> included
+    assert passes_impact_guard("Roads closed in Islamabad for protest march")[0] is True
+
+    db_file = tmp_path / "part_c.db"
+    init_db(db_file)
+    headlines = [
+        {"title": "JUI-F leader detained under 3-MPO", "url": "https://dawn.com/c1", "source_name": "Dawn", "published_at": NOW.isoformat()},
+        {"title": "MNA accuses former JUI-F chief", "url": "https://dawn.com/c2", "source_name": "Dawn", "published_at": NOW.isoformat()},
+        {"title": "What is rhabdomyolysis? Two young marathon deaths spark renewed warning", "url": "https://dawn.com/c3", "source_name": "Dawn", "published_at": NOW.isoformat()},
+        {"title": "Roads closed in Islamabad for protest march", "url": "https://dawn.com/c4", "source_name": "Dawn", "published_at": NOW.isoformat()},
+    ]
+
+    stats = process_incidents_pipeline(
+        headlines,
+        db_path=db_file,
+        classify_fn=lambda items: [
+            {
+                **it,
+                "is_incident": True,
+                "country": "pakistan",
+                "category": "road_traffic",
+                "location_text": "Islamabad",
+                "status": "closed",
+                "deaths": None,
+                "injured": None,
+            }
+            for it in items
+        ],
+        brief_fn=lambda incs: {
+            inc["dedup_key"]: {
+                "reason_en": "Roads in Islamabad were closed due to a protest march.",
+                "reason_ur": "احتجاجی مارچ کے باعث اسلام آباد میں سڑکیں بند رہیں۔",
+            }
+            for inc in incs
+        },
+    )
+    assert stats["dropped"] == 3
+    assert stats["incidents_saved"] == 1
+    saved = get_incidents(include_replay=False, hours=24, now_iso=NOW.isoformat(), db_path=db_file)
+    assert len(saved) == 1
+    assert saved[0]["title"] == "Roads closed in Islamabad for protest march"
+
+
+

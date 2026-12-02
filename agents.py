@@ -111,6 +111,49 @@ ROAD_OR_PM_RE = re.compile(r"\b(?:[MN]-?\d+|PM\s*2\.5|M\d+\.\d+)\b", re.IGNORECA
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
 
+EXPLAINER_RE = re.compile(
+    r"(?:^\s*(?:what\s+(?:is|are)|why\s+|how\s+|who\s+is\s+|explained\s*:))|"
+    r"\b(?:explainer|explained|op-ed|editorial|opinion|health\s+tips)\b",
+    re.IGNORECASE,
+)
+
+PUBLIC_IMPACT_RE = re.compile(
+    r"\b(?:section\s*144|curfew|shutter[\s-]?down|wheel[\s-]?jam|security\s+alert|red\s+alert|evacuat\w+)\b|"
+    r"\b(?:roads?|routes?|highways?|motorways?|streets?|bridges?|interchanges?|traffic|trains?|flights?|airports?|metro|markets?|schools?)\b"
+    r".*\b(?:closed|closure|closures|blocked|diverted|diversion|suspended|halted|shut|choked|disrupted)\b|"
+    r"\b(?:closed|closure|closures|blocked|diverted|diversion|suspended|halted|shut\s+down)\b"
+    r".*\b(?:roads?|routes?|highways?|motorways?|streets?|traffic|entry|exit|markets?|transport|services?)\b|"
+    r"\b(?:internet|mobile\s+services?|cellular|networks?)\b.*\b(?:shut|shutdown|suspended|blocked|outage|disrupted)\b|"
+    r"\b(?:shutdown|suspension)\b.*\b(?:internet|mobile|cellular|transport|markets?)\b",
+    re.IGNORECASE,
+)
+
+NO_IMPACT_POLITICS_RE = re.compile(
+    r"\b(?:slams?|accuses?|blames?|criticis(?:es|ed)|criticiz(?:es|ed)|lashes\s+out|hits\s+back|demands?\s+resignation)\b|"
+    r"\b3-?mpo\b|"
+    r"\b(?:leader|chief|mna|mpa|senator|minister|ex-pm|former\s+pm|pti|pml-?n|ppp|jui-?f|mqm|anp|jamaat|tlp)\b"
+    r".*\b(?:detained|arrested|custody|bail|indicted|remand|disqualified|acquitted|accuses?|slams?)\b|"
+    r"\b(?:detained|arrested|custody|bail|indicted|disqualified|accuses?|slams?)\b"
+    r".*\b(?:leader|chief|mna|mpa|senator|minister|ex-pm|former\s+pm|pti|pml-?n|ppp|jui-?f|mqm|anp|jamaat|tlp)\b|"
+    r"\b(?:by-?polls?|by-?elections?|nomination\s+papers|seat\s+adjustment|cabinet\s+reshuffle|party\s+ticket)\b|"
+    r"\b(?:announces?\s+(?:rally|jalsa|march)|to\s+hold\s+(?:rally|jalsa)|addresses?\s+(?:rally|jalsa|workers))\b|"
+    r"\b(?:vip|celebrity|actor|actress)\s+visits?\b",
+    re.IGNORECASE,
+)
+
+
+def passes_impact_guard(title: str, summary: str = "") -> tuple[bool, str]:
+    """Plain-code Part C guard: exclude explainers/opinion and no-impact politics/VIP stories."""
+    t = (title or "").strip()
+    if EXPLAINER_RE.search(t):
+        return False, "explainer_or_opinion"
+    combined = f"{t} {(summary or '').strip()}".strip()
+    if PUBLIC_IMPACT_RE.search(combined):
+        return True, "ok"
+    if NO_IMPACT_POLITICS_RE.search(t):
+        return False, "political_no_public_impact"
+    return True, "ok"
+
 VALID_CATEGORIES = {
     "weather_hazard",
     "road_traffic",
@@ -255,13 +298,21 @@ def classify_headlines_batch(
     ]
 
     prompt = (
-        "You are a factual Pakistan incident desk classifier. Given a JSON array of news headlines, "
-        "return a JSON array with one object per item (same 'index').\n"
+        "You are a factual Pakistan incident desk classifier. Judge by PUBLIC IMPACT, not topic. "
+        "Given a JSON array of news headlines, return a JSON array with one object per item (same 'index').\n"
         "INCLUDE: disasters/hazards (floods, earthquakes, fog/smog, storms), road/rail/air disruptions, "
         "accidents, fires, collapses, public-safety/security incidents, health alerts, civic disruptions, "
         "and major positive national milestones (science/space).\n"
-        "EXCLUDE (set is_incident=false): party politics, opinion, sports, entertainment, gossip, foreign news.\n"
-        "SENSITIVE CONTENT: factual headline-level only; no graphic detail, no speculation, no naming suspects.\n"
+        "POLITICS / VIP RULE: Include a political or VIP story ONLY if it has a concrete public effect: "
+        "roads/routes closed or diverted (protest marches, convoys), Section 144 or curfews, "
+        "internet/mobile shutdowns, strikes that stop transport/markets/services, or security alerts "
+        "that change what people can do. Treat every party the same with neutral, factual wording.\n"
+        "EXCLUDE (set is_incident=false): statements, accusations ('X slams/accuses Y'), arrests or "
+        "detentions of party leaders in themselves (e.g. 3-MPO), rally announcements without disruption, "
+        "election talk, celebrity/VIP visits, explainers/features ('What is...', 'Why...', 'How...', "
+        "'Explained', opinion, general health advice — require a real event that happened), sports, "
+        "entertainment, gossip, foreign news.\n"
+        "SENSITIVE CONTENT: factual headline-level only; no graphic detail, no speculation, NEVER name suspects.\n"
         "Allowed categories: weather_hazard, road_traffic, earthquake_disaster, accident_fire, "
         "security, health, civic, national_milestone.\n"
         "Allowed status: ongoing, closed, reopened, resolved, unknown.\n"
@@ -285,10 +336,11 @@ def classify_headlines_batch(
         cat = str(cls.get("category") or "civic").strip()
         if cat not in VALID_CATEGORIES:
             cat = "civic"
+        guard_ok, _ = passes_impact_guard(art["title"], art.get("summary", ""))
         results.append(
             {
                 **art,
-                "is_incident": bool(cls.get("is_incident")),
+                "is_incident": bool(cls.get("is_incident")) and guard_ok,
                 "country": str(cls.get("country") or "unknown").strip().lower(),
                 "category": cat,
                 "location_text": (cls.get("location_text") or "").strip(),
@@ -539,8 +591,9 @@ def generate_briefing_batch(
     ]
 
     prompt = (
-        "Write factual 1-sentence alert summaries in English (reason_en) and natural Urdu in Arabic script "
-        "(reason_ur, NEVER Devanagari/Hindi) using ONLY the facts and numbers provided.\n"
+        "Write neutral, factual 1-sentence alert summaries in English (reason_en) and natural Urdu in Arabic script "
+        "(reason_ur, NEVER Devanagari/Hindi) using ONLY the facts and numbers provided. Treat every political party "
+        "the same and NEVER name suspects.\n"
         "Return ONLY a JSON array: "
         '[{"dedup_key": "...", "reason_en": "...", "reason_ur": "..."}]\n\n'
         f"INCIDENTS:\n{json.dumps(payload, ensure_ascii=False)}"
@@ -568,7 +621,7 @@ def process_incidents_pipeline(
 ) -> dict[str, Any]:
     """Batch-classify, deduplicate, geocode, score severity, brief, check, and store incidents."""
     stats = {"processed": 0, "incidents_saved": 0, "dropped": 0, "failed_batches": 0}
-    drops = {"outside_polygon": 0, "foreign_country": 0, "unknown": 0}
+    drops = {"outside_polygon": 0, "foreign_country": 0, "unknown": 0, "impact_guard": 0}
     if not articles:
         return stats
 
@@ -578,10 +631,24 @@ def process_incidents_pipeline(
     now_iso = now.replace(microsecond=0).isoformat()
     expires_iso = (now + timedelta(hours=INCIDENT_TTL_HOURS)).replace(microsecond=0).isoformat()
 
+    guarded_articles: list[dict[str, Any]] = []
+    for art in articles:
+        ok_guard, reason_guard = passes_impact_guard(art["title"], art.get("summary", ""))
+        if not ok_guard:
+            drops["impact_guard"] += 1
+            stats["dropped"] += 1
+            stats["processed"] += 1
+            mark_article_processed(
+                art["url"], art["title"], art["source_name"], art["published_at"],
+                reason_guard, db_path=db_path,
+            )
+        else:
+            guarded_articles.append(art)
+
     classified_incidents: list[dict[str, Any]] = []
 
-    for start in range(0, len(articles), BATCH_SIZE):
-        chunk = articles[start : start + BATCH_SIZE]
+    for start in range(0, len(guarded_articles), BATCH_SIZE):
+        chunk = guarded_articles[start : start + BATCH_SIZE]
         try:
             cls_items = classify_fn(chunk) if classify_fn is not None else classify_headlines_batch(chunk)
         except Exception as exc:
@@ -628,7 +695,7 @@ def process_incidents_pipeline(
             log_agent_activity(
                 "OnlyPakistan",
                 f"Filtered {total_drops}",
-                f"{drops['foreign_country']} foreign news, {drops['unknown']} unknown",
+                f"{drops['foreign_country']} foreign news, {drops['unknown']} unknown, {drops['impact_guard']} impact guard",
                 db_path=db_path,
             )
         return stats
@@ -670,7 +737,8 @@ def process_incidents_pipeline(
         log_agent_activity(
             "OnlyPakistan",
             f"Filtered {total_drops}",
-            f"{drops['outside_polygon']} outside Pakistan, {drops['foreign_country']} foreign news, {drops['unknown']} unknown",
+            f"{drops['outside_polygon']} outside Pakistan, {drops['foreign_country']} foreign news, "
+            f"{drops['unknown']} unknown, {drops['impact_guard']} impact guard",
             db_path=db_path,
         )
 
@@ -810,15 +878,22 @@ def sync_usgs_earthquakes(
 
 
 def cleanup_outside_pakistan(db_path: Path = DEFAULT_DB_PATH) -> int:
-    """Remove any already-stored incidents/earthquakes whose coordinates lie outside Pakistan."""
+    """Remove any already-stored incidents outside Pakistan or excluded by the Part C impact guard."""
     from db import get_connection
 
     removed = 0
     with get_connection(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, lat, lon FROM incidents WHERE lat IS NOT NULL AND lon IS NOT NULL"
+            "SELECT id, title, lat, lon FROM incidents"
         ).fetchall()
-        bad_ids = [r["id"] for r in rows if not inside_pakistan(float(r["lat"]), float(r["lon"]))]
+        bad_ids = [
+            r["id"]
+            for r in rows
+            if (
+                (r["lat"] is not None and r["lon"] is not None and not inside_pakistan(float(r["lat"]), float(r["lon"])))
+                or not passes_impact_guard(r["title"])[0]
+            )
+        ]
         if bad_ids:
             placeholders = ",".join("?" for _ in bad_ids)
             conn.execute(f"DELETE FROM incidents WHERE id IN ({placeholders})", bad_ids)

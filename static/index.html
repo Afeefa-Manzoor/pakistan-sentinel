@@ -354,7 +354,7 @@
   </aside>
 
   <script>
-    const PAKISTAN_BOUNDS = [[58.0, 21.5], [81.0, 39.0]];
+    const PAKISTAN_BOUNDS = [[52.0, 19.0], [86.0, 40.5]];
     const PAKISTAN_FIT_BOUNDS = [[60.87, 23.69], [77.84, 37.14]];
     const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
     const FALLBACK_HUD_STYLE = {
@@ -410,7 +410,7 @@
       style: OPENFREEMAP_DARK_STYLE,
       center: [69.3, 30.3],
       zoom: 4.5,
-      minZoom: 3.5,
+      minZoom: 3.0,
       maxZoom: 13,
       maxBounds: PAKISTAN_BOUNDS,
       renderWorldCopies: false,
@@ -442,8 +442,9 @@
 
     map.on("load", async () => {
       applyLatinBasemapLabels();
+      map.resize();
       fitPakistanView(0);
-      map.setMinZoom(Math.max(3.5, map.getZoom() - 0.15));
+      map.setMinZoom(Math.max(3.0, map.getZoom() - 0.2));
       await loadPakistanOutline();
       await Promise.all([loadIncidents(), loadConditions(), loadSourceHealth(), loadAgentActivity()]);
     });
