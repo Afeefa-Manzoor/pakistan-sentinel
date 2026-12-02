@@ -149,15 +149,36 @@ NO_IMPACT_POLITICS_RE = re.compile(
     re.IGNORECASE,
 )
 
+PRIVATE_CRIME_RE = re.compile(
+    r"\b(?:insurance\s+(?:fraud|claim|policy|case|\(?\d+\s*(?:lakh|crore|rupees|rs))|"
+    r"mysterious\s+death|"
+    r"domestic\s+(?:dispute|violence|torture|row)|"
+    r"family\s+(?:dispute|feud|quarrel|rivalry)|"
+    r"property\s+dispute|"
+    r"honou?r\s+killing|"
+    r"(?:killed|murdered|shot\s+dead|strangled)\s+(?:by|over)\s+(?:husband|wife|in-laws|relatives?|father|brother|cousin|family)|"
+    r"in-laws\s+(?:torture|kill|poison|murder))\b",
+    re.IGNORECASE,
+)
+
+MASS_CASUALTY_OR_ALERT_RE = re.compile(
+    r"\b(?:mass\s+casualty|public[\s-]safety\s+alert|emergency\s+alert|terror\s+alert|curfew|section\s*144)\b",
+    re.IGNORECASE,
+)
+
 
 def passes_impact_guard(title: str, summary: str = "") -> tuple[bool, str]:
-    """Plain-code Part C guard: exclude explainers/opinion and no-impact politics/VIP stories."""
+    """Plain-code guard: exclude explainers/opinion, private crimes, and no-impact politics/VIP stories."""
     t = (title or "").strip()
     if EXPLAINER_RE.search(t):
         return False, "explainer_or_opinion"
     combined = f"{t} {(summary or '').strip()}".strip()
     if PUBLIC_IMPACT_RE.search(combined):
         return True, "ok"
+    if MASS_CASUALTY_OR_ALERT_RE.search(combined):
+        return True, "ok"
+    if PRIVATE_CRIME_RE.search(combined):
+        return False, "private_crime"
     if NO_IMPACT_POLITICS_RE.search(t):
         return False, "political_no_public_impact"
     return True, "ok"
@@ -318,8 +339,10 @@ def classify_headlines_batch(
         "EXCLUDE (set is_incident=false): statements, accusations ('X slams/accuses Y'), arrests or "
         "detentions of party leaders in themselves (e.g. 3-MPO), rally announcements without disruption, "
         "election talk, celebrity/VIP visits, explainers/features ('What is...', 'Why...', 'How...', "
-        "'Explained', opinion, general health advice — require a real event that happened), sports, "
-        "entertainment, gossip, foreign news.\n"
+        "'Explained', opinion, general health advice — require a real event that happened), "
+        "private crimes (domestic violence, insurance fraud/claims, family or property disputes, "
+        "mysterious single-person deaths — unless there is an active public-safety alert or mass casualty), "
+        "sports, entertainment, gossip, foreign news.\n"
         "SENSITIVE CONTENT: factual headline-level only; no graphic detail, no speculation, NEVER name suspects.\n"
         "Allowed categories: weather_hazard, road_traffic, earthquake_disaster, accident_fire, "
         "security, health, civic, national_milestone.\n"

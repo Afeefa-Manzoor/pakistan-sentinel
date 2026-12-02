@@ -257,6 +257,8 @@ def api_incidents(replay: bool = Query(default=False), hours: int = Query(defaul
         "headlines": rows[:15],
         "counts": sev_counts,
         "total": len(rows),
+        "map_count": len(map_items),
+        "national_count": len(national_items),
         "few_reports": len(rows) < 5,
         "hours": hours,
         "replay": replay,

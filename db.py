@@ -517,6 +517,15 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
         import json as _json
         ev_val = _json.dumps(ev_val, ensure_ascii=False)
 
+    sources_val = inc.get("sources_json")
+    if sources_val is None:
+        import json as _json
+        sources_val = _json.dumps(inc.get("sources") or [], ensure_ascii=False)
+
+    pub_at = inc.get("published_at") or datetime.now(timezone.utc).isoformat()
+    created_at = inc.get("created_at") or pub_at
+    expires_at = inc.get("expires_at") or pub_at
+
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
@@ -562,7 +571,7 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 "title": inc["title"],
                 "category": inc["category"],
                 "severity": inc["severity"],
-                "status": inc["status"],
+                "status": inc.get("status", "unknown"),
                 "location_text": inc.get("location_text") or "",
                 "lat": inc.get("lat"),
                 "lon": inc.get("lon"),
@@ -572,12 +581,12 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 "injured": inc.get("injured"),
                 "confirmed": 1 if inc.get("confirmed") else 0,
                 "source_count": int(inc.get("source_count", 1)),
-                "sources_json": inc["sources_json"],
-                "reason_en": inc["reason_en"],
-                "reason_ur": inc["reason_ur"],
-                "published_at": inc["published_at"],
-                "created_at": inc["created_at"],
-                "expires_at": inc["expires_at"],
+                "sources_json": sources_val,
+                "reason_en": inc.get("reason_en") or "",
+                "reason_ur": inc.get("reason_ur") or "",
+                "published_at": pub_at,
+                "created_at": created_at,
+                "expires_at": expires_at,
                 "is_replay": 1 if inc.get("is_replay") else 0,
                 "active": 1 if inc.get("active", True) else 0,
                 "verification_verdict": str(inc.get("verification_verdict") or "unverified"),
@@ -593,13 +602,14 @@ def get_incidents(
     include_replay: bool = False,
     hours: int = 24,
     now_iso: str | None = None,
-    db_path: str | Path = DEFAULT_DB_PATH,
+    db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return active incidents within `hours`, ranked by severity, confirmation, then recency."""
+    db_file = db_path if db_path is not None else DEFAULT_DB_PATH
     now_dt = datetime.fromisoformat(now_iso.replace("Z", "+00:00")) if now_iso else datetime.now(timezone.utc)
     ts = now_dt.replace(microsecond=0).isoformat()
     cutoff_iso = (now_dt - timedelta(hours=hours)).replace(microsecond=0).isoformat()
-    with get_connection(db_path) as conn:
+    with get_connection(db_file) as conn:
         conn.execute(
             "UPDATE incidents SET active = 0 WHERE active = 1 AND expires_at <= ?",
             (ts,),

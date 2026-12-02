@@ -215,6 +215,13 @@
       background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
       border-radius: 4px; padding: 5px 8px; margin-bottom: 6px; font-size: 11px; color: #fcd34d;
     }
+    .hud-footer {
+      position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
+      font-family: var(--font-mono); font-size: 10px; color: var(--muted);
+      background: rgba(10, 16, 30, 0.90); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px; padding: 4px 12px; z-index: 20; pointer-events: none;
+      white-space: nowrap; text-align: center;
+    }
     @media (max-width: 900px) {
       html, body { overflow-y: auto; height: auto; }
       #map { position: relative; height: 52vh; min-height: 320px; }
@@ -222,6 +229,7 @@
       .national-ticker { position: relative; top: 0; left: 0; right: 0; margin: 6px 10px; }
       .left-rail, .right-rail { position: static; width: auto; margin: 8px 10px; max-height: none; }
       .detail-card { max-height: none; }
+      .hud-footer { position: static; transform: none; margin: 8px 10px; white-space: normal; }
     }
   </style>
 </head>
@@ -243,6 +251,9 @@
     </div>
 
     <div class="status-strip">
+      <div class="stat-chip" style="font-weight: 700; color: #f1f5f9; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.35);">
+        <span id="cnt-total-summary">0 on map, 0 national</span>
+      </div>
       <div class="stat-chip"><span class="stat-swatch" style="background: var(--critical);"></span><span id="cnt-critical">0</span> CRITICAL</div>
       <div class="stat-chip"><span class="stat-swatch" style="background: var(--serious);"></span><span id="cnt-serious">0</span> SERIOUS</div>
       <div class="stat-chip"><span class="stat-swatch" style="background: var(--notable);"></span><span id="cnt-notable">0</span> NOTABLE</div>
@@ -307,7 +318,7 @@
         <div class="legend-item"><span class="legend-dot" style="background: var(--serious);"></span> Serious (casualties / corroborated)</div>
         <div class="legend-item"><span class="legend-dot" style="background: var(--notable);"></span> Notable (single source / civic)</div>
         <div class="legend-item"><span class="legend-dot" style="background: var(--info);"></span> Info / National Milestone</div>
-        <div class="legend-item"><span class="legend-dot" style="border: 2px solid #fff;"></span> Solid ring = Confirmed (2+ outlets / USGS)</div>
+        <div class="legend-item"><span class="legend-dot" style="border: 2px solid #fff;"></span> Solid ring = Reported by 2+ outlets</div>
         <div class="legend-item"><span class="legend-dot" style="border: 2px dashed #fff;"></span> Hollow ring = Single source</div>
       </div>
     </section>
@@ -337,6 +348,7 @@
         <span>Today's Headlines (<span id="feed-count">0</span>)</span>
         <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 2px 6px; font-size: 10px;">URDU: OFF</button>
       </div>
+      <div id="feed-summary-text" style="font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 5px;">0 on map, 0 national</div>
       <div id="few-reports-banner" class="few-banner" style="display: none;">
         <span>Few reports in the last 24h</span>
         <button class="btn-hud" id="btn-48h" type="button" style="padding: 2px 6px; font-size: 10px;">Show last 48h</button>
@@ -352,6 +364,11 @@
       <div class="scroll-list" id="activity-list"></div>
     </section>
   </aside>
+
+  <!-- Footer Notice -->
+  <footer class="hud-footer">
+    Informational only. Follow official advice (NHMP 130). Conditions layer: winter rules, placeholder thresholds.
+  </footer>
 
   <script>
     const PAKISTAN_BOUNDS = [[52.0, 19.0], [86.0, 40.5]];
@@ -470,11 +487,19 @@
       state.headlines = data.headlines || [];
 
       const counts = data.counts || {};
+      const mapCount = data.map_count != null ? data.map_count : state.incidents.length;
+      const natCount = data.national_count != null ? data.national_count : state.national.length;
+      const summaryText = `${mapCount} on map, ${natCount} national`;
+      const sumEl = document.getElementById("cnt-total-summary");
+      if (sumEl) sumEl.textContent = summaryText;
+
       document.getElementById("cnt-critical").textContent = counts.critical ?? 0;
       document.getElementById("cnt-serious").textContent = counts.serious ?? 0;
       document.getElementById("cnt-notable").textContent = counts.notable ?? 0;
       document.getElementById("cnt-info").textContent = counts.info ?? 0;
-      document.getElementById("layer-cnt-incidents").textContent = state.incidents.length;
+      document.getElementById("layer-cnt-incidents").textContent = `${mapCount} on map`;
+      const feedSumEl = document.getElementById("feed-summary-text");
+      if (feedSumEl) feedSumEl.textContent = summaryText;
 
       const fewBanner = document.getElementById("few-reports-banner");
       fewBanner.style.display = (!state.replayMode && data.few_reports && state.hoursWindow === 24) ? "flex" : "none";
@@ -635,7 +660,7 @@
       document.getElementById("detail-pill").textContent = inc.category.toUpperCase();
       const replayTag = inc.is_replay ? `<span class="meta-tag replay">REPLAY &bull; ${escapeHtml((inc.published_at || "").slice(0, 10))}</span>` : "";
       const confTag = inc.confirmed
-        ? `<span class="meta-tag confirmed">CONFIRMED (${inc.source_count} outlets)</span>`
+        ? `<span class="meta-tag confirmed">Reported by 2+ outlets (${inc.source_count})</span>`
         : `<span class="meta-tag single">Single source</span>`;
       const casText = (inc.deaths != null || inc.injured != null)
         ? `<div class="detail-block"><div class="detail-label">Stated Casualties</div>Deaths: ${inc.deaths ?? 0} &bull; Injured: ${inc.injured ?? 0}</div>`

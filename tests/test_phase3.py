@@ -488,6 +488,129 @@ def test_verifier_ispr_official_statement_bypass(tmp_path):
     assert "ISPR" in res["evidence"][0]
 
 
+def test_private_crime_excluded():
+    from agents import classify_headlines_batch, passes_impact_guard
+
+    # Real headline example: woman's mysterious death in an insurance (86 lakh rupees) case
+    insurance_case = "Woman's mysterious death in an insurance (86 lakh rupees) case"
+    ok, reason = passes_impact_guard(insurance_case)
+    assert ok is False
+    assert reason == "private_crime"
+
+    # Other private disputes
+    prop_dispute = "Man shoots brother over property dispute in Multan"
+    ok2, reason2 = passes_impact_guard(prop_dispute)
+    assert ok2 is False
+    assert reason2 == "private_crime"
+
+    # Public-safety alert is kept
+    alert_story = "Public-safety alert issued after armed group takes hostages in hospital"
+    ok3, _ = passes_impact_guard(alert_story)
+    assert ok3 is True
+
+    # Classifier batch verifies guard overrides model is_incident=true
+    articles = [
+        {
+            "title": insurance_case,
+            "url": "https://example.com/insurance-case",
+            "source_name": "Dawn",
+            "published_at": NOW.isoformat(),
+            "summary": "Police investigating mysterious death over 86 lakh rupees insurance claim.",
+        }
+    ]
+
+    def mock_eval(_prompt):
+        return json.dumps([{
+            "index": 0,
+            "is_incident": True,
+            "country": "Pakistan",
+            "category": "security",
+            "location_text": "Lahore",
+            "status": "ongoing",
+            "deaths": 1,
+            "injured": None,
+            "event_time": NOW.isoformat(),
+        }])
+
+    res = classify_headlines_batch(articles, call_fn=mock_eval)
+    assert len(res) == 1
+    assert res[0]["is_incident"] is False
+
+
+def test_counts_consistent(tmp_path):
+    from fastapi.testclient import TestClient
+
+    import db
+    from app import app
+    from db import upsert_incident
+
+    db_file = tmp_path / "counts_test.db"
+    init_db(db_file)
+
+    curr_now = datetime.now(timezone.utc)
+    base_inc = {
+        "title": "Incident",
+        "category": "road_traffic",
+        "severity": "serious",
+        "status": "ongoing",
+        "deaths": None,
+        "injured": None,
+        "source_count": 2,
+        "confirmed": 1,
+        "sources": [{"name": "Dawn", "url": "https://dawn.com"}],
+        "reason_en": "Road closed",
+        "reason_ur": "سڑک بند ہے",
+        "checker_passed": 1,
+        "is_replay": 0,
+        "published_at": curr_now.isoformat(),
+        "expires_at": (curr_now + timedelta(hours=24)).isoformat(),
+    }
+
+    # 3 on map
+    for i in range(3):
+        upsert_incident({
+            **base_inc,
+            "dedup_key": f"map_{i}",
+            "title": f"Map Incident {i}",
+            "lat": 31.5 + i * 0.1,
+            "lon": 74.3 + i * 0.1,
+            "location_text": f"City {i}",
+            "national": 0,
+        }, db_path=db_file)
+
+    # 2 national
+    for j in range(2):
+        upsert_incident({
+            **base_inc,
+            "dedup_key": f"nat_{j}",
+            "title": f"National Incident {j}",
+            "lat": None,
+            "lon": None,
+            "location_text": "Pakistan",
+            "national": 1,
+            "severity": "notable",
+        }, db_path=db_file)
+
+    orig_db = db.DEFAULT_DB_PATH
+    try:
+        db.DEFAULT_DB_PATH = db_file
+        client = TestClient(app)
+        resp = client.get("/api/incidents?replay=false&hours=24")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert data["map_count"] == 3
+        assert data["national_count"] == 2
+        assert data["total"] == 5
+        assert len(data["incidents"]) == 3
+        assert len(data["national"]) == 2
+        assert data["map_count"] + data["national_count"] == data["total"]
+        assert sum(data["counts"].values()) == data["total"]
+        assert len(data["headlines"]) == 5
+    finally:
+        db.DEFAULT_DB_PATH = orig_db
+
+
 
 
 
