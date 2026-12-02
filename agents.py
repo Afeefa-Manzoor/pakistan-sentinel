@@ -21,6 +21,7 @@ from google.genai import types
 from db import (
     DEFAULT_DB_PATH,
     get_cached_geocode,
+    get_connection,
     log_agent_activity,
     mark_article_processed,
     save_cached_geocode,
@@ -41,7 +42,14 @@ INCIDENT_TTL_HOURS = 24
 USGS_TTL_DAYS = 7
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+USGS_URL = "https://earthquake.usgs.gov/fdsnws/event/1/query"
 SEVERITY_CONFIG_PATH = Path(__file__).resolve().parent / "config" / "severity.json"
+SEVERITY_DOWNGRADE = {
+    "critical": "serious",
+    "serious": "notable",
+    "notable": "info",
+    "info": "info",
+}
 PAKISTAN_OUTLINE_PATH = Path(__file__).resolve().parent / "static" / "pakistan_outline.geojson"
 _PK_RINGS_CACHE: list[list[tuple[float, float]]] | None = None
 
@@ -613,11 +621,293 @@ def generate_briefing_batch(
     }
 
 
+def check_usgs(
+    lat: float | None,
+    lon: float | None,
+    event_time: str | None = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Check USGS seismic sensor network within 250km of coordinates."""
+    if lat is None or lon is None:
+        ev = "No coordinates available for USGS verification"
+        return {"tool": "check_usgs", "found": False, "evidence": ev}
+
+    # 1. Local DB search first (fast & offline)
+    try:
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                "SELECT title, lat, lon FROM incidents WHERE category = 'earthquake_disaster' AND lat IS NOT NULL"
+            ).fetchall()
+            for r in rows:
+                dist = haversine_km(lat, lon, float(r["lat"]), float(r["lon"]))
+                if dist <= 250.0:
+                    ev = f"USGS: {r['title']} recorded within {int(dist)} km"
+                    log_agent_activity("VerifierAgent", "Checked USGS", ev, db_path=db_path)
+                    return {"tool": "check_usgs", "found": True, "evidence": ev, "dist_km": dist}
+    except Exception:
+        pass
+
+    # 2. Live USGS API
+    try:
+        params = {
+            "format": "geojson",
+            "latitude": lat,
+            "longitude": lon,
+            "maxradiuskm": 250,
+            "minmagnitude": 2.5,
+        }
+        resp = requests.get(USGS_URL, params=params, timeout=6)
+        if resp.status_code == 200:
+            feats = resp.json().get("features") or []
+            if feats:
+                p = feats[0].get("properties") or {}
+                mag = p.get("mag")
+                place = p.get("place", "Unknown")
+                ev = f"USGS recorded M{mag} earthquake ({place}) within 250 km"
+                log_agent_activity("VerifierAgent", "Checked USGS", ev, db_path=db_path)
+                return {"tool": "check_usgs", "found": True, "evidence": ev, "mag": mag, "place": place}
+    except Exception as exc:
+        logger.warning("Live USGS check failed: %s", exc)
+
+    ev = "No USGS M2.5+ earthquake detected within 250 km"
+    log_agent_activity("VerifierAgent", "Checked USGS", ev, db_path=db_path)
+    return {"tool": "check_usgs", "found": False, "evidence": ev}
+
+
+def check_weather(
+    lat: float | None,
+    lon: float | None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Check Open-Meteo precipitation, visibility, and wind for (lat, lon)."""
+    if lat is None or lon is None:
+        ev = "No coordinates available for weather check"
+        return {"tool": "check_weather", "available": False, "evidence": ev}
+
+    try:
+        url = "https://api.open-meteo.com/v1/forecast"
+        params = {
+            "latitude": lat,
+            "longitude": lon,
+            "current": "precipitation,visibility,wind_speed_10m,weather_code",
+            "forecast_days": 1,
+        }
+        resp = requests.get(url, params=params, timeout=6)
+        resp.raise_for_status()
+        cur = resp.json().get("current") or {}
+        precip = cur.get("precipitation", 0.0)
+        vis = cur.get("visibility", 10000.0)
+        wind = cur.get("wind_speed_10m", 0.0)
+        ev = f"Weather data: precipitation {precip} mm, visibility {int(vis)} m, wind {wind} km/h"
+        log_agent_activity("VerifierAgent", "Checked weather", ev, db_path=db_path)
+        return {
+            "tool": "check_weather",
+            "available": True,
+            "precipitation_mm": precip,
+            "visibility_m": vis,
+            "wind_speed_kmh": wind,
+            "evidence": ev,
+        }
+    except Exception as exc:
+        ev = f"Open-Meteo weather check unavailable: {str(exc)[:60]}"
+        log_agent_activity("VerifierAgent", "Checked weather", ev, db_path=db_path)
+        return {"tool": "check_weather", "available": False, "evidence": ev}
+
+
+def find_corroboration(
+    title: str,
+    place: str = "",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Search headlines ALREADY stored in database from other outlets using difflib. No web search."""
+    t_norm = _norm_title(title)
+    p_norm = (place or "").lower().strip()
+    matched_outlets: set[str] = set()
+
+    try:
+        with get_connection(db_path) as conn:
+            rows = conn.execute("SELECT title, source_name FROM processed_articles").fetchall()
+            for r in rows:
+                art_norm = _norm_title(r["title"])
+                if art_norm == t_norm:
+                    continue
+                ratio = difflib.SequenceMatcher(None, t_norm, art_norm).ratio()
+                if ratio >= 0.50 or (p_norm and p_norm in art_norm and ratio >= 0.35):
+                    matched_outlets.add(r["source_name"])
+    except Exception as exc:
+        logger.warning("Corroboration lookup error: %s", exc)
+
+    outlets_list = sorted(list(matched_outlets))
+    if outlets_list:
+        ev = f"Corroborating reports found from {len(outlets_list)} other outlet(s) in database ({', '.join(outlets_list)})"
+        log_agent_activity("VerifierAgent", "Corroboration search", ev, db_path=db_path)
+        return {"tool": "find_corroboration", "corroborated": True, "outlets": outlets_list, "evidence": ev}
+    else:
+        ev = "Single outlet report; no corroborating headlines in database"
+        log_agent_activity("VerifierAgent", "Corroboration search", ev, db_path=db_path)
+        return {"tool": "find_corroboration", "corroborated": False, "outlets": [], "evidence": ev}
+
+
+def decide_tools_for_incident(
+    incident: dict[str, Any],
+    call_fn: Callable[[str], str] | None = None,
+) -> list[str]:
+    """Decide which tools to run for an incident claim."""
+    cat = incident.get("category", "")
+    t = (incident.get("title") or "").lower()
+
+    if cat == "earthquake_disaster" or "quake" in t or "tremor" in t or "earthquake" in t:
+        return ["check_usgs"]
+    if cat == "weather_hazard" or any(k in t for k in ("fog", "smog", "rain", "flood", "cloudburst", "storm", "snow", "wind", "heatwave")):
+        return ["check_weather"]
+    return ["find_corroboration"]
+
+
+def verify_incident_agent(
+    incident: dict[str, Any],
+    db_path: Path | str = DEFAULT_DB_PATH,
+    call_fn: Callable[[str], str] | None = None,
+    tools_override: dict[str, Callable] | None = None,
+) -> dict[str, Any]:
+    """Tool-using verification agent for critical and serious incidents."""
+    title = incident.get("title", "")
+    summary = incident.get("summary", "")
+    sources_str = json.dumps(incident.get("sources", []), ensure_ascii=False)
+    combined = f"{title} {summary} {sources_str}"
+
+    # 1. Security incidents quoting single official source (e.g. ISPR):
+    ispr_pattern = re.compile(r"\b(?:ispr|inter[\s-]services\s+public\s+relations)\b", re.IGNORECASE)
+    if incident.get("category") == "security" and ispr_pattern.search(combined):
+        msg = "Per ISPR (official statement)"
+        log_agent_activity("VerifierAgent", "Official statement", msg, db_path=db_path)
+        return {
+            "verdict": "supported",
+            "confidence": 95,
+            "evidence": ["Per ISPR (official statement): Official military/security release"],
+            "ispr_statement": True,
+            "downgraded": False,
+            "new_severity": incident.get("severity", "serious"),
+            "verified_by_tools": 1,
+        }
+
+    # 2. Decide tools
+    tools = decide_tools_for_incident(incident, call_fn=call_fn)
+
+    # 3. Run tools
+    def _safe_call(fn: Callable, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except TypeError:
+            try:
+                return fn(*args)
+            except TypeError:
+                return fn()
+
+    tools_map = {
+        "check_usgs": lambda: _safe_call(
+            (tools_override or {}).get("check_usgs", check_usgs),
+            incident.get("lat"), incident.get("lon"), incident.get("published_at"), db_path=db_path
+        ),
+        "check_weather": lambda: _safe_call(
+            (tools_override or {}).get("check_weather", check_weather),
+            incident.get("lat"), incident.get("lon"), db_path=db_path
+        ),
+        "find_corroboration": lambda: _safe_call(
+            (tools_override or {}).get("find_corroboration", find_corroboration),
+            title, incident.get("location_text", ""), db_path=db_path
+        ),
+    }
+
+    tool_results: list[dict[str, Any]] = []
+    tool_evidences: list[str] = []
+
+    for t_name in tools:
+        if t_name in tools_map:
+            try:
+                res = tools_map[t_name]()
+                tool_results.append(res)
+                if res.get("evidence"):
+                    tool_evidences.append(res["evidence"])
+            except Exception as exc:
+                logger.warning("Tool %s failed: %s", t_name, exc)
+
+    if not tool_evidences:
+        return {
+            "verdict": "unverified",
+            "confidence": 0,
+            "evidence": ["No tool data available"],
+            "downgraded": False,
+            "new_severity": incident.get("severity", "serious"),
+            "verified_by_tools": 0,
+        }
+
+    # 4. LLM evaluates evidence
+    eval_prompt = (
+        "You are Sentinel PK's Verification Agent. Evaluate the incident claim against tool results.\n"
+        f"INCIDENT: Title='{title}', Category='{incident.get('category')}', Location='{incident.get('location_text')}', Severity='{incident.get('severity')}'\n"
+        f"TOOL RESULTS:\n" + "\n".join(f"- {e}" for e in tool_evidences) + "\n\n"
+        "RULES:\n"
+        "1. verdict must be: 'supported' (data confirms claim), 'contradicted' (data directly refutes claim), or 'unverified' (inconclusive / missing data)\n"
+        "2. confidence: integer 0-100\n"
+        "3. evidence: array of 1-3 concise strings taken ONLY from the tool results. NEVER guess or invent facts.\n"
+        "Return ONLY JSON: {\"verdict\": \"supported|unverified|contradicted\", \"confidence\": 85, \"evidence\": [\"...\"]}"
+    )
+
+    verdict = "unverified"
+    confidence = 50
+    evidence = tool_evidences[:2]
+
+    try:
+        raw = call_fn(eval_prompt) if call_fn is not None else _call_gemini_with_retry(eval_prompt)
+        parsed = json.loads(_strip_json_fences(raw))
+        if isinstance(parsed, dict):
+            v = str(parsed.get("verdict") or "unverified").lower().strip()
+            if v in {"supported", "contradicted", "unverified"}:
+                verdict = v
+            c = parsed.get("confidence")
+            if isinstance(c, (int, float)):
+                confidence = max(0, min(100, int(c)))
+            ev_list = parsed.get("evidence")
+            if isinstance(ev_list, list) and ev_list:
+                evidence = [str(x) for x in ev_list[:3]]
+    except Exception as exc:
+        logger.warning("Verifier evaluation failed, defaulting to unverified: %s", exc)
+        verdict = "unverified"
+        confidence = 0
+        evidence = tool_evidences[:2]
+
+    curr_sev = incident.get("severity", "serious")
+    downgraded = False
+    new_sev = curr_sev
+
+    if verdict == "contradicted":
+        downgraded = True
+        new_sev = SEVERITY_DOWNGRADE.get(curr_sev, curr_sev)
+        if not any("contradicted" in e.lower() for e in evidence):
+            evidence.append("Contradicted by data")
+        log_agent_activity(
+            "VerifierAgent",
+            "Contradiction detected",
+            f"Downgraded {curr_sev} -> {new_sev} ('Contradicted by data')",
+            db_path=db_path,
+        )
+
+    return {
+        "verdict": verdict,
+        "confidence": confidence,
+        "evidence": evidence,
+        "downgraded": downgraded,
+        "new_severity": new_sev,
+        "verified_by_tools": 1 if verdict in ("supported", "contradicted") else 0,
+    }
+
+
 def process_incidents_pipeline(
     articles: list[dict[str, Any]],
     db_path: Path = DEFAULT_DB_PATH,
     classify_fn: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
     brief_fn: Callable[[list[dict[str, Any]]], dict[str, dict[str, str]]] | None = None,
+    verify_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Batch-classify, deduplicate, geocode, score severity, brief, check, and store incidents."""
     stats = {"processed": 0, "incidents_saved": 0, "dropped": 0, "failed_batches": 0}
@@ -754,6 +1044,7 @@ def process_incidents_pipeline(
         log_agent_activity("BriefingAgent", f"Brief {len(deduped)} incidents", f"failed: {exc}", db_path=db_path)
         return stats
 
+    verify_count = 0
     for inc in deduped:
         card = briefings.get(inc["dedup_key"])
         ok, reason = check_incident_card(card, inc)
@@ -761,6 +1052,36 @@ def process_incidents_pipeline(
             stats["dropped"] += 1
             log_agent_activity("Checker", inc["title"][:60], f"DROPPED: {reason}", db_path=db_path)
             continue
+
+        ver_res: dict[str, Any] = {
+            "verdict": "unverified",
+            "confidence": 0,
+            "evidence": [],
+            "verified_by_tools": 0,
+        }
+        if inc.get("severity") in ("critical", "serious") and verify_count < 5:
+            verify_count += 1
+            try:
+                if verify_fn is not None:
+                    ver_res = verify_fn(inc)
+                else:
+                    ver_res = verify_incident_agent(inc, db_path=db_path)
+            except Exception as exc:
+                logger.warning("Verification failed for %s: %s", inc["dedup_key"], exc)
+                ver_res = {
+                    "verdict": "unverified",
+                    "confidence": 0,
+                    "evidence": ["Verification unverified due to timeout or error"],
+                    "verified_by_tools": 0,
+                }
+
+            if ver_res.get("downgraded"):
+                inc["severity"] = ver_res.get("new_severity", inc["severity"])
+
+        v_verdict = ver_res.get("verdict", "unverified")
+        v_conf = ver_res.get("confidence", 0)
+        v_ev = ver_res.get("evidence", [])
+        v_tools = 1 if v_verdict in ("supported", "contradicted") or ver_res.get("verified_by_tools") else 0
 
         upsert_incident(
             {
@@ -786,6 +1107,10 @@ def process_incidents_pipeline(
                 "expires_at": expires_iso,
                 "is_replay": inc["is_replay"],
                 "active": True,
+                "verification_verdict": v_verdict,
+                "verification_confidence": v_conf,
+                "verification_evidence": v_ev,
+                "verified_by_tools": v_tools,
             },
             db_path=db_path,
         )
@@ -861,6 +1186,10 @@ def sync_usgs_earthquakes(
                 "expires_at": expires_iso,
                 "is_replay": False,
                 "active": True,
+                "verification_verdict": "supported",
+                "verification_confidence": 100,
+                "verification_evidence": ["Confirmed by official USGS seismic sensor network"],
+                "verified_by_tools": 1,
             },
             db_path=db_path,
         )

@@ -1,5 +1,6 @@
 """Phase 3 pytest suite: batching, dedup, severity, confirmation, Devanagari check, national ticker."""
 
+import json
 from datetime import datetime, timedelta, timezone
 
 from agents import (
@@ -356,7 +357,7 @@ def test_part_c_impact_classifier_rules_and_guard(tmp_path):
     assert saved[0]["title"] == "Roads closed in Islamabad for protest march"
 
 
-def test_flood_and_heat_keywords_kept():
+def test_flood_and_heat_keywords_kept(tmp_path):
     from news import KEYWORD_PATTERN, load_replay_articles, matches_keywords
 
     # Verify all required keywords are covered
@@ -376,10 +377,116 @@ def test_flood_and_heat_keywords_kept():
     for title in real_flood_headlines:
         assert matches_keywords(title) is True, f"Real headline not kept: {title}"
 
-    # Verify presence in replay dataset
-    replay_items = load_replay_articles(max_articles=10)
+    # Verify presence in replay dataset with fresh DB
+    test_db = tmp_path / "replay_test.db"
+    init_db(test_db)
+    replay_items = load_replay_articles(max_articles=20, db_path=test_db)
     matched_replay = [r for r in replay_items if r["title"] in real_flood_headlines]
     assert len(matched_replay) == 3
+
+
+def test_verifier_tool_selection_by_category():
+    from agents import decide_tools_for_incident
+
+    # Earthquake claim -> check_usgs
+    eq_inc = {"category": "earthquake_disaster", "title": "M5.2 Earthquake hits Swat"}
+    assert decide_tools_for_incident(eq_inc) == ["check_usgs"]
+
+    # Weather claim -> check_weather
+    w_inc = {"category": "weather_hazard", "title": "Dense fog shuts down M-2 Motorway"}
+    assert decide_tools_for_incident(w_inc) == ["check_weather"]
+
+    # Road / traffic / civic claim -> find_corroboration
+    r_inc = {"category": "road_traffic", "title": "Roads blocked in Rawalpindi"}
+    assert decide_tools_for_incident(r_inc) == ["find_corroboration"]
+
+
+def test_verifier_downgrade_on_contradiction(tmp_path):
+    from agents import verify_incident_agent
+
+    db_file = tmp_path / "verifier_contra.db"
+    init_db(db_file)
+
+    inc = {
+        "dedup_key": "fake_quake_1",
+        "title": "Severe M7.2 Earthquake destroys city center in Lahore",
+        "category": "earthquake_disaster",
+        "severity": "critical",
+        "location_text": "Lahore",
+        "lat": 31.55,
+        "lon": 74.35,
+        "sources": [{"name": "RumorNews", "url": "https://fake.news/1"}],
+    }
+
+    mock_tools = {
+        "check_usgs": lambda: {"tool": "check_usgs", "found": False, "evidence": "No USGS M2.5+ earthquake detected within 250 km"}
+    }
+
+    def mock_eval_fn(prompt):
+        return json.dumps({
+            "verdict": "contradicted",
+            "confidence": 95,
+            "evidence": ["No USGS M2.5+ earthquake detected within 250 km", "Contradicted by data"]
+        })
+
+    res = verify_incident_agent(inc, db_path=db_file, call_fn=mock_eval_fn, tools_override=mock_tools)
+    assert res["verdict"] == "contradicted"
+    assert res["downgraded"] is True
+    # Critical should be downgraded to serious
+    assert res["new_severity"] == "serious"
+    assert any("contradicted" in e.lower() for e in res["evidence"])
+
+
+def test_verifier_failure_defaults_to_unverified(tmp_path):
+    from agents import verify_incident_agent
+
+    db_file = tmp_path / "verifier_fail.db"
+    init_db(db_file)
+
+    inc = {
+        "dedup_key": "storm_1",
+        "title": "Severe storm batters coastal areas",
+        "category": "weather_hazard",
+        "severity": "serious",
+        "location_text": "Karachi",
+        "lat": 24.86,
+        "lon": 67.01,
+        "sources": [{"name": "DailyNews", "url": "https://news.pk/storm"}],
+    }
+
+    def failing_fn(prompt):
+        raise TimeoutError("Gemini API call timed out after 30000ms")
+
+    mock_tools = {
+        "check_weather": lambda: {"tool": "check_weather", "available": True, "evidence": "Weather data check completed"}
+    }
+
+    res = verify_incident_agent(inc, db_path=db_file, call_fn=failing_fn, tools_override=mock_tools)
+    assert res["verdict"] == "unverified"
+    assert res["downgraded"] is False
+    assert res["new_severity"] == "serious"
+
+
+def test_verifier_ispr_official_statement_bypass(tmp_path):
+    from agents import verify_incident_agent
+
+    db_file = tmp_path / "verifier_ispr.db"
+    init_db(db_file)
+
+    inc = {
+        "dedup_key": "sec_1",
+        "title": "Security forces conduct IBO in North Waziristan: ISPR",
+        "category": "security",
+        "severity": "serious",
+        "location_text": "North Waziristan",
+        "sources": [{"name": "Dawn", "url": "https://dawn.com/ibo"}],
+    }
+
+    res = verify_incident_agent(inc, db_path=db_file)
+    assert res["verdict"] == "supported"
+    assert res["ispr_statement"] is True
+    assert "ISPR" in res["evidence"][0]
+
 
 
 

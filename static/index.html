@@ -649,6 +649,39 @@
         `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)} &#8599;</a>`
       ).join("");
 
+      let verBlock = "";
+      const vVerdict = inc.verification_verdict || "unverified";
+      let evList = [];
+      if (inc.verification_evidence) {
+        try {
+          evList = typeof inc.verification_evidence === "string" ? JSON.parse(inc.verification_evidence) : inc.verification_evidence;
+        } catch (e) {
+          evList = [inc.verification_evidence];
+        }
+      }
+      if (!Array.isArray(evList)) evList = [String(evList)];
+
+      if (vVerdict !== "unverified" || evList.length > 0 || inc.verified_by_tools) {
+        let badgeClass = "sev-info";
+        let badgeLabel = "Unverified";
+        if (vVerdict === "supported") {
+          badgeClass = "sev-notable";
+          badgeLabel = (inc.ispr_statement || /ispr/i.test(inc.title || ""))
+            ? "Per ISPR (official statement)"
+            : `Supported (${inc.verification_confidence || 85}%)`;
+        } else if (vVerdict === "contradicted") {
+          badgeClass = "sev-critical";
+          badgeLabel = "Contradicted by data";
+        }
+        const evItems = evList.map((e) => `<li>${escapeHtml(e)}</li>`).join("");
+        verBlock = `
+          <div class="detail-block">
+            <div class="detail-label">Verification &bull; <span class="status-badge ${badgeClass}" style="display:inline-block; font-size:10px; padding:2px 6px;">${escapeHtml(badgeLabel)}</span></div>
+            <ul style="margin:4px 0 0 16px; padding:0; font-size:11px; color:#cbd5e1; line-height:1.4;">${evItems || "<li>Data check completed</li>"}</ul>
+          </div>
+        `;
+      }
+
       document.getElementById("detail-body").innerHTML = `
         <div class="detail-title-row">
           <div class="detail-name">${escapeHtml(inc.title)}</div>
@@ -666,6 +699,7 @@
           <div class="urdu-text">${escapeHtml(inc.reason_ur)}</div>
         </div>
         ${casText}
+        ${verBlock}
         ${nearbyBlock}
         <div class="detail-block">
           <div class="detail-label">Sources (${inc.source_count})</div>

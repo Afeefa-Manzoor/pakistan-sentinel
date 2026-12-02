@@ -115,7 +115,11 @@ def init_db(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 is_replay INTEGER NOT NULL DEFAULT 0,
-                active INTEGER NOT NULL DEFAULT 1
+                active INTEGER NOT NULL DEFAULT 1,
+                verification_verdict TEXT NOT NULL DEFAULT 'unverified',
+                verification_confidence INTEGER NOT NULL DEFAULT 0,
+                verification_evidence TEXT NOT NULL DEFAULT '[]',
+                verified_by_tools INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE INDEX IF NOT EXISTS idx_incidents_active
@@ -149,6 +153,21 @@ def init_db(db_path: str | Path = DEFAULT_DB_PATH) -> None:
         }
         if cols and not PHASE2_EVENT_COLUMNS.issubset(cols):
             conn.execute("DROP TABLE events;")
+
+        # Migrate incidents table if missing verification columns
+        inc_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(incidents);").fetchall()
+        }
+        if inc_cols:
+            if "verification_verdict" not in inc_cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN verification_verdict TEXT NOT NULL DEFAULT 'unverified';")
+            if "verification_confidence" not in inc_cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN verification_confidence INTEGER NOT NULL DEFAULT 0;")
+            if "verification_evidence" not in inc_cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN verification_evidence TEXT NOT NULL DEFAULT '[]';")
+            if "verified_by_tools" not in inc_cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN verified_by_tools INTEGER NOT NULL DEFAULT 0;")
 
         conn.executescript(
             """
@@ -493,6 +512,11 @@ def save_cached_geocode(
 
 def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) -> int:
     """Insert or update a deduplicated incident by dedup_key."""
+    ev_val = inc.get("verification_evidence", "[]")
+    if not isinstance(ev_val, str):
+        import json as _json
+        ev_val = _json.dumps(ev_val, ensure_ascii=False)
+
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
@@ -500,12 +524,14 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 dedup_key, title, category, severity, status, location_text,
                 lat, lon, national, nearest_point_id, deaths, injured,
                 confirmed, source_count, sources_json, reason_en, reason_ur,
-                published_at, created_at, expires_at, is_replay, active
+                published_at, created_at, expires_at, is_replay, active,
+                verification_verdict, verification_confidence, verification_evidence, verified_by_tools
             ) VALUES (
                 :dedup_key, :title, :category, :severity, :status, :location_text,
                 :lat, :lon, :national, :nearest_point_id, :deaths, :injured,
                 :confirmed, :source_count, :sources_json, :reason_en, :reason_ur,
-                :published_at, :created_at, :expires_at, :is_replay, :active
+                :published_at, :created_at, :expires_at, :is_replay, :active,
+                :verification_verdict, :verification_confidence, :verification_evidence, :verified_by_tools
             )
             ON CONFLICT(dedup_key) DO UPDATE SET
                 severity = excluded.severity,
@@ -519,7 +545,17 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 reason_ur = excluded.reason_ur,
                 published_at = MAX(incidents.published_at, excluded.published_at),
                 expires_at = MAX(incidents.expires_at, excluded.expires_at),
-                active = excluded.active
+                active = excluded.active,
+                verification_verdict = CASE
+                    WHEN excluded.verification_verdict != 'unverified' THEN excluded.verification_verdict
+                    ELSE incidents.verification_verdict END,
+                verification_confidence = CASE
+                    WHEN excluded.verification_confidence > 0 THEN excluded.verification_confidence
+                    ELSE incidents.verification_confidence END,
+                verification_evidence = CASE
+                    WHEN excluded.verification_evidence != '[]' THEN excluded.verification_evidence
+                    ELSE incidents.verification_evidence END,
+                verified_by_tools = MAX(incidents.verified_by_tools, excluded.verified_by_tools)
             """,
             {
                 "dedup_key": inc["dedup_key"],
@@ -544,6 +580,10 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 "expires_at": inc["expires_at"],
                 "is_replay": 1 if inc.get("is_replay") else 0,
                 "active": 1 if inc.get("active", True) else 0,
+                "verification_verdict": str(inc.get("verification_verdict") or "unverified"),
+                "verification_confidence": int(inc.get("verification_confidence") or 0),
+                "verification_evidence": ev_val,
+                "verified_by_tools": 1 if inc.get("verified_by_tools") else 0,
             },
         )
         return int(cur.lastrowid)
