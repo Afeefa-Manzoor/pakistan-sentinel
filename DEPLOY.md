@@ -53,3 +53,18 @@ In the Render Web Service dashboard, go to the **Environment** tab and add the f
 - **Instance Sleep:** On the Render free tier, web services spin down after 15 minutes of inactivity. When a new user requests the page, Render wakes the container.
 - **Ephemeral Disk:** Because free web services use an ephemeral filesystem, SQLite (`data/sentinel.db`) does not persist across container restarts or redeploys.
 - **Graceful Rebuild:** Sentinel PK is built specifically to handle this: on startup, the application runs one initial cycle to fetch fresh conditions and recent 24h incidents from RSS feeds and USGS. The UI displays previously stored cache or "Updating..." until the startup cycle finishes, ensuring the map is ready within seconds.
+
+---
+
+## 5. Alternative: Hugging Face Spaces (No Credit Card Required)
+
+If Render asks for a credit card, you can deploy Sentinel PK on **Hugging Face Spaces** using the included `Dockerfile` (port `7860`) with no credit card:
+
+1. Create a free account on [Hugging Face](https://huggingface.co) and click **New Space**.
+2. Choose **Space SDK: Docker** -> **Blank**, visibility **Public** (free, no card required).
+3. Push this repository to your Space's Git remote (or upload the files / sync from GitHub).
+4. In your Space **Settings -> Variables and secrets**, add:
+   - **Secret:** `GOOGLE_API_KEY` = *(your Gemini API key)*
+   - **Secret:** `CRON_SECRET` = *(random secret string)*
+   - **Variable:** `REPLAY` = `0`
+5. Hugging Face will automatically build the `Dockerfile` and serve the app on `https://<your-username>-<space-name>.hf.space`.

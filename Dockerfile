@@ -1,11 +1,5 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PORT=8080 \
-    DB_PATH=data/sentinel.db \
-    REPLAY=0
-
 WORKDIR /app
 
 COPY requirements.txt .
@@ -13,12 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-RUN useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app/data \
-    && chown -R appuser:appuser /app
+RUN mkdir -p /app/data && chmod 777 /app/data
 
-USER appuser
+EXPOSE 7860
 
-EXPOSE 8080
-
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7860"]
