@@ -67,14 +67,20 @@ def parse_entry_pkt(entry: dict[str, Any]) -> datetime | None:
         except (TypeError, ValueError):
             pass
     raw = entry.get("published") or entry.get("updated")
-    if raw:
+    if raw and isinstance(raw, str):
         try:
             dt = parsedate_to_datetime(raw)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(PKT_TZ)
         except (TypeError, ValueError):
-            pass
+            try:
+                dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(PKT_TZ)
+            except (TypeError, ValueError):
+                pass
     return None
 
 

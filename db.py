@@ -6,7 +6,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
+PKT_TZ = ZoneInfo("Asia/Karachi")
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "sentinel.db"
 
 PHASE2_EVENT_COLUMNS = {
@@ -100,6 +102,7 @@ def init_db(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 severity TEXT NOT NULL,
                 status TEXT NOT NULL,
                 location_text TEXT NOT NULL DEFAULT '',
+                location_precision TEXT NOT NULL DEFAULT 'unknown',
                 lat REAL,
                 lon REAL,
                 national INTEGER NOT NULL DEFAULT 0,
@@ -168,6 +171,8 @@ def init_db(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 conn.execute("ALTER TABLE incidents ADD COLUMN verification_evidence TEXT NOT NULL DEFAULT '[]';")
             if "verified_by_tools" not in inc_cols:
                 conn.execute("ALTER TABLE incidents ADD COLUMN verified_by_tools INTEGER NOT NULL DEFAULT 0;")
+            if "location_precision" not in inc_cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN location_precision TEXT NOT NULL DEFAULT 'unknown';")
 
         conn.executescript(
             """
@@ -525,19 +530,20 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
     pub_at = inc.get("published_at") or datetime.now(timezone.utc).isoformat()
     created_at = inc.get("created_at") or pub_at
     expires_at = inc.get("expires_at") or pub_at
+    loc_prec = str(inc.get("location_precision") or ("unknown" if inc.get("national") else "city"))
 
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
             INSERT INTO incidents (
                 dedup_key, title, category, severity, status, location_text,
-                lat, lon, national, nearest_point_id, deaths, injured,
+                location_precision, lat, lon, national, nearest_point_id, deaths, injured,
                 confirmed, source_count, sources_json, reason_en, reason_ur,
                 published_at, created_at, expires_at, is_replay, active,
                 verification_verdict, verification_confidence, verification_evidence, verified_by_tools
             ) VALUES (
                 :dedup_key, :title, :category, :severity, :status, :location_text,
-                :lat, :lon, :national, :nearest_point_id, :deaths, :injured,
+                :location_precision, :lat, :lon, :national, :nearest_point_id, :deaths, :injured,
                 :confirmed, :source_count, :sources_json, :reason_en, :reason_ur,
                 :published_at, :created_at, :expires_at, :is_replay, :active,
                 :verification_verdict, :verification_confidence, :verification_evidence, :verified_by_tools
@@ -545,6 +551,12 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
             ON CONFLICT(dedup_key) DO UPDATE SET
                 severity = excluded.severity,
                 status = excluded.status,
+                location_text = excluded.location_text,
+                location_precision = excluded.location_precision,
+                lat = excluded.lat,
+                lon = excluded.lon,
+                national = excluded.national,
+                nearest_point_id = excluded.nearest_point_id,
                 deaths = COALESCE(excluded.deaths, incidents.deaths),
                 injured = COALESCE(excluded.injured, incidents.injured),
                 confirmed = MAX(incidents.confirmed, excluded.confirmed),
@@ -573,6 +585,7 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
                 "severity": inc["severity"],
                 "status": inc.get("status", "unknown"),
                 "location_text": inc.get("location_text") or "",
+                "location_precision": loc_prec,
                 "lat": inc.get("lat"),
                 "lon": inc.get("lon"),
                 "national": 1 if inc.get("national") else 0,
@@ -598,17 +611,32 @@ def upsert_incident(inc: dict[str, Any], db_path: str | Path = DEFAULT_DB_PATH) 
         return int(cur.lastrowid)
 
 
+def _parse_iso_pkt(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(PKT_TZ)
+    except ValueError:
+        return None
+
+
 def get_incidents(
     include_replay: bool = False,
     hours: int = 24,
     now_iso: str | None = None,
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return active incidents within `hours`, ranked by severity, confirmation, then recency."""
+    """Return active incidents within `hours` (Asia/Karachi time), ranked by severity, confirmation, recency."""
     db_file = db_path if db_path is not None else DEFAULT_DB_PATH
     now_dt = datetime.fromisoformat(now_iso.replace("Z", "+00:00")) if now_iso else datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    now_pkt = now_dt.astimezone(PKT_TZ)
     ts = now_dt.replace(microsecond=0).isoformat()
-    cutoff_iso = (now_dt - timedelta(hours=hours)).replace(microsecond=0).isoformat()
+    cutoff_pkt = now_pkt - timedelta(hours=hours)
     with get_connection(db_file) as conn:
         conn.execute(
             "UPDATE incidents SET active = 0 WHERE active = 1 AND expires_at <= ?",
@@ -628,7 +656,7 @@ def get_incidents(
                 WHERE o2.point_id = i.nearest_point_id
                 ORDER BY o2.id DESC LIMIT 1
             )
-            WHERE i.active = 1 AND i.expires_at > ? AND (i.is_replay = 1 OR i.published_at >= ?) {replay_clause}
+            WHERE i.active = 1 AND i.expires_at > ? {replay_clause}
             ORDER BY
                 CASE i.severity
                     WHEN 'critical' THEN 1
@@ -639,6 +667,20 @@ def get_incidents(
                 i.confirmed DESC,
                 i.published_at DESC
             """,
-            (ts, cutoff_iso),
+            (ts,),
         ).fetchall()
-    return [dict(r) for r in rows]
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        if item.get("is_replay"):
+            if include_replay:
+                out.append(item)
+            continue
+        pub_pkt = _parse_iso_pkt(item.get("published_at"))
+        if pub_pkt is None:
+            continue
+        if pub_pkt < cutoff_pkt:
+            continue
+        out.append(item)
+    return out

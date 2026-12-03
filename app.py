@@ -55,7 +55,7 @@ def refresh_news_and_agents(db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any]:
     quakes = fetch_usgs_earthquakes(db_path=db_path)
     usgs_saved = sync_usgs_earthquakes(quakes, db_path=db_path)
 
-    replay_enabled = os.getenv("REPLAY", "").strip() == "1"
+    replay_enabled = os.getenv("REPLAY", "0").strip() == "1"
     articles: list[dict[str, Any]] = []
     if replay_enabled:
         replay_items = load_replay_articles(max_articles=4, db_path=db_path)
@@ -172,7 +172,7 @@ async def lifespan(_app: FastAPI):
         replace_existing=True,
     )
 
-    if os.getenv("REPLAY", "").strip() == "1":
+    if os.getenv("REPLAY", "0").strip() == "1":
         def _retry_pending_replay():
             pending = load_replay_articles(max_articles=4)
             if not pending:
@@ -219,7 +219,7 @@ def health():
         "status": "ok",
         "last_updated": _last_refresh_utc,
         "is_updating": _is_updating,
-        "replay_mode": os.getenv("REPLAY", "").strip() == "1",
+        "replay_mode": os.getenv("REPLAY", "0").strip() == "1",
     }
 
 
@@ -246,7 +246,12 @@ def api_incidents(replay: bool = Query(default=False), hours: int = Query(defaul
     for r in rows:
         r["sources"] = json.loads(r.pop("sources_json", "[]"))
         sev_counts[r["severity"]] = sev_counts.get(r["severity"], 0) + 1
-        if r.get("national") or r.get("lat") is None or r.get("lon") is None:
+        prec = r.get("location_precision") or ("unknown" if r.get("national") else "city")
+        r["location_precision"] = prec
+        if prec in ("province", "unknown") or r.get("national") or r.get("lat") is None or r.get("lon") is None:
+            r["lat"] = None
+            r["lon"] = None
+            r["national"] = 1
             national_items.append(r)
         else:
             map_items.append(r)

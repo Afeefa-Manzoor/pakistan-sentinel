@@ -153,11 +153,14 @@ PRIVATE_CRIME_RE = re.compile(
     r"\b(?:insurance\s+(?:fraud|claim|policy|case|\(?\d+\s*(?:lakh|crore|rupees|rs))|"
     r"mysterious\s+death|"
     r"domestic\s+(?:dispute|violence|torture|row)|"
+    r"dispute\s+with\s+(?:wife|husband|in-laws)|"
+    r"outside\s+in-laws|"
     r"family\s+(?:dispute|feud|quarrel|rivalry)|"
     r"property\s+dispute|"
     r"honou?r\s+killing|"
     r"(?:killed|murdered|shot\s+dead|strangled)\s+(?:by|over)\s+(?:husband|wife|in-laws|relatives?|father|brother|cousin|family)|"
-    r"in-laws\s+(?:torture|kill|poison|murder))\b",
+    r"in-laws\s+(?:torture|kill|poison|murder))\b|"
+    r"(?:انشورنس.*(?:پراسرار\s+موت|قتل)|گھریلو\s+تنازع|شوہر.*گرفتار.*لاش\s+کا\s+معمہ)",
     re.IGNORECASE,
 )
 
@@ -194,6 +197,45 @@ VALID_CATEGORIES = {
     "national_milestone",
 }
 
+# Canonical Pakistan province/territory aliases (ordered longest-first when matching)
+PROVINCE_ALIASES: dict[str, str] = {
+    "azad jammu and kashmir": "Azad Kashmir",
+    "azad jammu & kashmir": "Azad Kashmir",
+    "khyber pakhtunkhwa": "Khyber Pakhtunkhwa",
+    "khyber-pakhtunkhwa": "Khyber Pakhtunkhwa",
+    "gilgit-baltistan": "Gilgit-Baltistan",
+    "gilgit baltistan": "Gilgit-Baltistan",
+    "azad kashmir": "Azad Kashmir",
+    "north balochistan": "Balochistan",
+    "south balochistan": "Balochistan",
+    "central punjab": "Punjab",
+    "south punjab": "Punjab",
+    "upper punjab": "Punjab",
+    "north punjab": "Punjab",
+    "north sindh": "Sindh",
+    "south sindh": "Sindh",
+    "lower sindh": "Sindh",
+    "central sindh": "Sindh",
+    "balochistan": "Balochistan",
+    "baluchistan": "Balochistan",
+    "punjab": "Punjab",
+    "sindh": "Sindh",
+    "kpk": "Khyber Pakhtunkhwa",
+    "ajk": "Azad Kashmir",
+    "kp": "Khyber Pakhtunkhwa",
+    "gb": "Gilgit-Baltistan",
+}
+
+_WP_PROVINCE_MAP: dict[str, str] = {
+    "ICT": "Islamabad",
+    "Punjab": "Punjab",
+    "Sindh": "Sindh",
+    "KP": "Khyber Pakhtunkhwa",
+    "Balochistan": "Balochistan",
+    "AJK": "Azad Kashmir",
+    "GB": "Gilgit-Baltistan",
+}
+
 # Built-in Pakistani cities & districts for fast offline geocoding before Open-Meteo fallback
 BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
     "islamabad": (33.7215, 73.0433),
@@ -205,6 +247,7 @@ BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
     "multan": (30.1968, 71.4782),
     "faisalabad": (31.4155, 73.0897),
     "gujranwala": (32.1557, 74.1871),
+    "gujrat": (32.5742, 74.0754),
     "sialkot": (32.4945, 74.5229),
     "hyderabad": (25.3969, 68.3772),
     "sukkur": (27.7032, 68.8589),
@@ -218,11 +261,18 @@ BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
     "chitral": (35.8518, 71.7864),
     "gilgit": (35.9187, 74.3125),
     "skardu": (35.2979, 75.6337),
+    "chilas": (35.4129, 74.1041),
     "muzaffarabad": (34.3700, 73.4708),
+    "mirpurkhas": (25.5276, 69.0126),
+    "mirpur khas": (25.5276, 69.0126),
     "mirpur": (33.1478, 73.7519),
+    "rawalakot": (33.8578, 73.7604),
     "gwadar": (25.1216, 62.3254),
     "turbat": (26.0012, 63.0485),
     "khuzdar": (27.8119, 66.6110),
+    "loralai": (30.3705, 68.5980),
+    "kharan": (28.5846, 65.4150),
+    "dera murad jamali": (28.5466, 68.2231),
     "dera ismail khan": (31.8313, 70.9017),
     "dera ghazi khan": (30.0459, 70.6403),
     "rahim yar khan": (28.4199, 70.3035),
@@ -234,9 +284,15 @@ BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
     "chakwal": (32.9328, 72.8630),
     "kohat": (33.5820, 71.4493),
     "bannu": (32.9853, 70.6040),
+    "miran shah": (33.0006, 70.0712),
+    "miranshah": (33.0006, 70.0712),
+    "north waziristan": (33.0006, 70.0712),
+    "south waziristan": (32.3017, 69.5703),
     "waziristan": (32.9910, 70.0710),
     "kurram": (33.8950, 70.0950),
     "khyber": (34.0950, 71.1500),
+    "washuk": (27.7273, 64.8097),
+    "bagh": (33.9811, 73.7761),
     "zhob": (31.3408, 69.4493),
     "sibi": (29.5430, 67.8773),
     "chaman": (30.9210, 66.4597),
@@ -246,6 +302,135 @@ BUILTIN_PK_PLACES: dict[str, tuple[float, float]] = {
     "jacobabad": (28.2819, 68.4376),
     "kot momin": (32.3076, 73.0318),
     "gojra": (31.1493, 72.6832),
+    "charsadda": (34.1482, 71.7406),
+    "swabi": (34.1202, 72.4698),
+    "nowshera": (34.0158, 71.9812),
+    "okara": (30.8103, 73.4516),
+    "khanewal": (30.3017, 71.9321),
+    "toba tek singh": (30.9713, 72.4828),
+    "nankana sahib": (31.4501, 73.7065),
+    "wazirabad": (32.4432, 74.1200),
+    "muridke": (31.8026, 74.2577),
+    "kaghan": (34.7768, 73.5253),
+    "naran": (34.9053, 73.6486),
+    "besham": (34.9294, 72.8791),
+    "dasu": (35.2917, 73.2906),
+    "rajanpur": (29.1041, 70.3297),
+}
+
+BUILTIN_PK_DISTRICTS: dict[str, tuple[float, float, str]] = {
+    "washuk": (27.7273, 64.8097, "Balochistan"),
+    "north waziristan": (33.0006, 70.0712, "Khyber Pakhtunkhwa"),
+    "south waziristan": (32.3017, 69.5703, "Khyber Pakhtunkhwa"),
+    "waziristan": (32.9910, 70.0710, "Khyber Pakhtunkhwa"),
+    "kurram": (33.8950, 70.0950, "Khyber Pakhtunkhwa"),
+    "khyber": (34.0950, 71.1500, "Khyber Pakhtunkhwa"),
+    "mohmand": (34.4800, 71.3500, "Khyber Pakhtunkhwa"),
+    "bajaur": (34.7865, 71.5249, "Khyber Pakhtunkhwa"),
+    "orakzai": (33.6667, 70.9500, "Khyber Pakhtunkhwa"),
+    "bagh": (33.9811, 73.7761, "Azad Kashmir"),
+    "neelum": (34.5889, 73.9083, "Azad Kashmir"),
+    "kohistan": (35.1667, 73.2500, "Khyber Pakhtunkhwa"),
+    "diamer": (35.4129, 74.1041, "Gilgit-Baltistan"),
+    "hunza": (36.3269, 74.6614, "Gilgit-Baltistan"),
+    "buner": (34.4500, 72.4833, "Khyber Pakhtunkhwa"),
+    "shangla": (34.8833, 72.6000, "Khyber Pakhtunkhwa"),
+    "lakki marwat": (32.6079, 70.9114, "Khyber Pakhtunkhwa"),
+    "tank": (32.2167, 70.3833, "Khyber Pakhtunkhwa"),
+    "karak": (33.1167, 71.0917, "Khyber Pakhtunkhwa"),
+    "hangu": (33.5319, 71.0594, "Khyber Pakhtunkhwa"),
+    "chagai": (29.2917, 64.7000, "Balochistan"),
+    "lasbela": (25.8700, 66.6200, "Balochistan"),
+    "kech": (26.0012, 63.0485, "Balochistan"),
+    "panjgur": (26.9719, 64.0944, "Balochistan"),
+    "awaran": (26.4568, 65.2383, "Balochistan"),
+    "kalat": (29.0266, 66.5936, "Balochistan"),
+    "mastung": (29.7997, 66.8455, "Balochistan"),
+    "pishin": (30.5803, 66.9961, "Balochistan"),
+    "bolan": (29.4000, 67.8500, "Balochistan"),
+    "kachhi": (29.1500, 67.8500, "Balochistan"),
+    "nasirabad": (28.5466, 68.2231, "Balochistan"),
+    "jaffarabad": (28.3833, 68.1833, "Balochistan"),
+    "tharparkar": (24.7400, 69.8000, "Sindh"),
+    "dadu": (26.7319, 67.7750, "Sindh"),
+    "umerkot": (25.3614, 69.7361, "Sindh"),
+    "sanghar": (26.0466, 68.9481, "Sindh"),
+    "ghotki": (28.0044, 69.3157, "Sindh"),
+    "khairpur": (27.5295, 68.7592, "Sindh"),
+    "rajanpur": (29.1041, 70.3297, "Punjab"),
+}
+
+BUILTIN_PK_CITY_PROVINCE: dict[str, str] = {
+    "islamabad": "Islamabad",
+    "rawalpindi": "Punjab",
+    "lahore": "Punjab",
+    "karachi": "Sindh",
+    "peshawar": "Khyber Pakhtunkhwa",
+    "quetta": "Balochistan",
+    "multan": "Punjab",
+    "faisalabad": "Punjab",
+    "gujranwala": "Punjab",
+    "gujrat": "Punjab",
+    "sialkot": "Punjab",
+    "hyderabad": "Sindh",
+    "sukkur": "Sindh",
+    "larkana": "Sindh",
+    "bahawalpur": "Punjab",
+    "sargodha": "Punjab",
+    "abbottabad": "Khyber Pakhtunkhwa",
+    "mardan": "Khyber Pakhtunkhwa",
+    "swat": "Khyber Pakhtunkhwa",
+    "mingora": "Khyber Pakhtunkhwa",
+    "chitral": "Khyber Pakhtunkhwa",
+    "gilgit": "Gilgit-Baltistan",
+    "skardu": "Gilgit-Baltistan",
+    "chilas": "Gilgit-Baltistan",
+    "muzaffarabad": "Azad Kashmir",
+    "mirpurkhas": "Sindh",
+    "mirpur khas": "Sindh",
+    "mirpur": "Azad Kashmir",
+    "rawalakot": "Azad Kashmir",
+    "gwadar": "Balochistan",
+    "turbat": "Balochistan",
+    "khuzdar": "Balochistan",
+    "loralai": "Balochistan",
+    "kharan": "Balochistan",
+    "dera murad jamali": "Balochistan",
+    "dera ismail khan": "Khyber Pakhtunkhwa",
+    "dera ghazi khan": "Punjab",
+    "rahim yar khan": "Punjab",
+    "sahiwal": "Punjab",
+    "kasur": "Punjab",
+    "sheikhupura": "Punjab",
+    "jhelum": "Punjab",
+    "attock": "Punjab",
+    "chakwal": "Punjab",
+    "kohat": "Khyber Pakhtunkhwa",
+    "bannu": "Khyber Pakhtunkhwa",
+    "miran shah": "Khyber Pakhtunkhwa",
+    "miranshah": "Khyber Pakhtunkhwa",
+    "zhob": "Balochistan",
+    "sibi": "Balochistan",
+    "chaman": "Balochistan",
+    "nawabshah": "Sindh",
+    "thatta": "Sindh",
+    "badin": "Sindh",
+    "jacobabad": "Sindh",
+    "kot momin": "Punjab",
+    "gojra": "Punjab",
+    "charsadda": "Khyber Pakhtunkhwa",
+    "swabi": "Khyber Pakhtunkhwa",
+    "nowshera": "Khyber Pakhtunkhwa",
+    "okara": "Punjab",
+    "khanewal": "Punjab",
+    "toba tek singh": "Punjab",
+    "nankana sahib": "Punjab",
+    "wazirabad": "Punjab",
+    "muridke": "Punjab",
+    "kaghan": "Khyber Pakhtunkhwa",
+    "naran": "Khyber Pakhtunkhwa",
+    "besham": "Khyber Pakhtunkhwa",
+    "dasu": "Khyber Pakhtunkhwa",
 }
 
 
@@ -458,68 +643,323 @@ def dedup_incidents(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
-def _geocode_open_meteo_pk(place: str, timeout: int = 10) -> tuple[float, float, str] | None:
+_PROVINCE_SORTED = sorted(PROVINCE_ALIASES.keys(), key=len, reverse=True)
+_NOISE_LOC_WORDS_RE = re.compile(r"\b(?:district|tehsil|division|province|region|agency|area|city|town|near)\b", re.IGNORECASE)
+_DISTRICT_WORD_RE = re.compile(r"\b(?:district|tehsil|agency)\b", re.IGNORECASE)
+_EXACT_PLACE_WORD_RE = re.compile(
+    r"\b(?:road|highway|motorway|interchange|pass|bridge|airport|station|chowk|tunnel|port|m-?\d+|n-?\d+|kkh)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_admin1_province(admin1: str | None) -> str | None:
+    if not admin1:
+        return None
+    low = admin1.strip().lower()
+    if low in PROVINCE_ALIASES:
+        return PROVINCE_ALIASES[low]
+    if "islamabad" in low:
+        return "Islamabad"
+    for alias in _PROVINCE_SORTED:
+        if re.search(rf"\b{re.escape(alias)}\b", low):
+            return PROVINCE_ALIASES[alias]
+    return None
+
+
+def extract_province_hints(text: str) -> list[str]:
+    """Extract ordered unique canonical province names mentioned in text using word boundaries."""
+    if not text:
+        return []
+    low = text.lower()
+    # Mask multi-word province names before checking shorter tokens like "kp" or "gb"
+    masked = low
+    found: list[str] = []
+    for alias in _PROVINCE_SORTED:
+        pat = re.compile(rf"\b{re.escape(alias)}\b", re.IGNORECASE)
+        if pat.search(masked):
+            canon = PROVINCE_ALIASES[alias]
+            if canon not in found:
+                found.append(canon)
+            masked = pat.sub(" ", masked)
+    return found
+
+
+def _strip_provinces_for_place(text: str) -> str:
+    """Remove province names and noise words so only specific city/district/road tokens remain."""
+    s = (text or "").strip()
+    for alias in _PROVINCE_SORTED:
+        s = re.sub(rf"\b{re.escape(alias)}\b", " ", s, flags=re.IGNORECASE)
+    s = _NOISE_LOC_WORDS_RE.sub(" ", s)
+    s = re.sub(r"\bpakistan\b", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"[,&/]+|\band\b", " ", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def extract_place_from_headline(title: str, watch_points: list[dict[str, Any]] | None = None) -> str:
+    """Best-effort deterministic extraction of place name mentioned in a headline (for auditing)."""
+    t = (title or "").strip()
+    if not t:
+        return ""
+    # Check built-in places longest-first (excluding province-only unless nothing else matches)
+    t_masked = t
+    for alias in _PROVINCE_SORTED:
+        if alias in {"khyber pakhtunkhwa", "khyber-pakhtunkhwa", "azad jammu and kashmir", "gilgit-baltistan"}:
+            t_masked = re.sub(rf"\b{re.escape(alias)}\b", " ", t_masked, flags=re.IGNORECASE)
+    for place in sorted(BUILTIN_PK_PLACES.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(place)}\b", t_masked, re.IGNORECASE):
+            return place.title()
+    for dist in sorted(BUILTIN_PK_DISTRICTS.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(dist)}\b", t_masked, re.IGNORECASE):
+            return dist.title()
+    if watch_points:
+        for wp in watch_points:
+            base = re.sub(r"\s*\([^)]*\)", "", wp["name"]).strip()
+            for part in re.split(r"[/,]", base):
+                p = part.strip()
+                if len(p) >= 4 and re.search(rf"\b{re.escape(p)}\b", t_masked, re.IGNORECASE):
+                    return p
+    provs = extract_province_hints(t)
+    return ", ".join(provs) if provs else ""
+
+
+def _geocode_open_meteo_pk_candidates(place: str, timeout: int = 10) -> list[dict[str, Any]]:
     try:
         resp = requests.get(
             GEOCODE_URL,
-            params={"name": place, "countryCode": "PK", "count": 3, "format": "json"},
+            params={"name": place, "countryCode": "PK", "count": 5, "format": "json"},
             headers={"User-Agent": "SentinelPK/0.3"},
             timeout=timeout,
         )
         resp.raise_for_status()
-        results = resp.json().get("results") or []
-        if not results:
-            return None
-        r = results[0]
-        return float(r["latitude"]), float(r["longitude"]), str(r.get("name") or place)
+        return resp.json().get("results") or []
     except Exception as exc:
         logger.warning("Open-Meteo geocode failed for '%s': %s", place, exc)
+        return []
+
+
+def _geocode_open_meteo_pk(place: str, timeout: int = 10) -> tuple[float, float, str] | None:
+    results = _geocode_open_meteo_pk_candidates(place, timeout=timeout)
+    if not results:
         return None
+    for r in results:
+        if r.get("feature_code") in ("PCLI", "ADM1", "ADM1H"):
+            continue
+        lat, lon = float(r["latitude"]), float(r["longitude"])
+        if inside_pakistan(lat, lon):
+            return lat, lon, str(r.get("name") or place)
+    return None
+
+
+def _select_geocoder_candidate(
+    candidates: list[dict[str, Any]],
+    province_hints: list[str],
+    has_district_word: bool,
+    has_exact_word: bool,
+) -> tuple[float, float, str, str] | None:
+    """Filter Open-Meteo candidates to inside_pakistan, match province hints, and reject ambiguous hits."""
+    valid: list[dict[str, Any]] = []
+    for c in candidates:
+        fcode = str(c.get("feature_code") or "").upper()
+        if fcode in {"PCLI", "ADM1", "ADM1H"}:
+            continue
+        try:
+            clat = float(c["latitude"])
+            clon = float(c["longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not inside_pakistan(clat, clon):
+            continue
+        prov = _normalize_admin1_province(c.get("admin1"))
+        valid.append({**c, "_lat": clat, "_lon": clon, "_prov": prov, "_fcode": fcode})
+
+    if not valid:
+        return None
+
+    if province_hints:
+        prov_matched = [c for c in valid if c["_prov"] in province_hints]
+        if not prov_matched:
+            return None
+        valid = prov_matched
+    elif len(valid) > 1:
+        provs = {c["_prov"] for c in valid if c["_prov"]}
+        if len(provs) > 1:
+            # Ambiguous across provinces and no province hint in headline/location_text
+            return None
+        first = valid[0]
+        if any(haversine_km(first["_lat"], first["_lon"], o["_lat"], o["_lon"]) > 50.0 for o in valid[1:]):
+            return None
+
+    chosen = valid[0]
+    if has_district_word or chosen["_fcode"] in {"ADM2", "ADM2H"}:
+        prec = "district"
+    elif has_exact_word:
+        prec = "exact"
+    else:
+        prec = "city"
+    return chosen["_lat"], chosen["_lon"], str(chosen.get("name") or ""), prec
 
 
 def geocode_incident_location(
     location_text: str,
     watch_points: list[dict[str, Any]],
     db_path: Path = DEFAULT_DB_PATH,
-    geocode_fn: Callable[[str], tuple[float, float, str] | None] | None = _geocode_open_meteo_pk,
+    geocode_fn: Callable[[str], Any] | None = _geocode_open_meteo_pk,
+    headline: str = "",
 ) -> dict[str, Any]:
-    """Resolve location_text to (lat, lon, national, nearest_point_id)."""
+    """Resolve location_text to coordinates, national flag, nearest_point_id, and location_precision."""
     loc = (location_text or "").strip()
     loc_lower = loc.lower()
     if not loc or loc_lower in {"pakistan", "nationwide", "national", "countrywide", "unknown"}:
-        return {"lat": None, "lon": None, "national": True, "nearest_point_id": None}
+        return {
+            "lat": None,
+            "lon": None,
+            "national": True,
+            "nearest_point_id": None,
+            "location_precision": "unknown",
+            "resolved_place": "Pakistan",
+        }
+
+    loc_provinces = extract_province_hints(loc)
+    headline_provinces = extract_province_hints(headline)
+    province_hints = loc_provinces or headline_provinces
+
+    # Strip province names & noise words to see if any specific city/district/road remains
+    specific_query = _strip_provinces_for_place(loc)
+    if not specific_query:
+        if loc_provinces:
+            return {
+                "lat": None,
+                "lon": None,
+                "national": True,
+                "nearest_point_id": None,
+                "location_precision": "province",
+                "resolved_place": ", ".join(loc_provinces),
+            }
+        return {
+            "lat": None,
+            "lon": None,
+            "national": True,
+            "nearest_point_id": None,
+            "location_precision": "unknown",
+            "resolved_place": "Pakistan",
+        }
+
+    has_district_word = bool(_DISTRICT_WORD_RE.search(loc_lower))
+    has_exact_word = bool(_EXACT_PLACE_WORD_RE.search(loc_lower))
+    spec_lower = specific_query.lower()
 
     lat: float | None = None
     lon: float | None = None
+    precision: str = "unknown"
+    resolved_place: str = specific_query
 
-    # 1. Watch points direct match
+    # 1. Watch points direct match (word-boundary match on watch point name parts)
     for wp in watch_points:
-        if loc_lower in wp["name"].lower():
+        wp_prov = _WP_PROVINCE_MAP.get(wp.get("province", ""), wp.get("province", ""))
+        if province_hints and wp_prov and wp_prov not in province_hints:
+            continue
+        wp_base = re.sub(r"\s*\([^)]*\)", "", wp["name"]).strip()
+        wp_parts = [p.strip() for p in re.split(r"[/,]", wp_base) if p.strip()]
+        matched_wp = False
+        for part in wp_parts:
+            p_low = part.lower()
+            if p_low == spec_lower or (len(p_low) >= 4 and re.search(rf"\b{re.escape(p_low)}\b", spec_lower)):
+                matched_wp = True
+                break
+        if not matched_wp and wp.get("road") and re.search(rf"\b{re.escape(wp['road'].lower())}\b", spec_lower):
+            if wp_base.lower() in spec_lower:
+                matched_wp = True
+        if matched_wp:
             lat, lon = float(wp["lat"]), float(wp["lon"])
+            resolved_place = wp["name"]
+            if wp.get("type") in {"highway", "mountain", "airport"} or has_exact_word:
+                precision = "exact"
+            elif has_district_word:
+                precision = "district"
+            else:
+                precision = "city"
             break
 
-    # 2. Built-in Pakistani cities/districts
+    # 2. Built-in Pakistani cities & districts (longest match first, word boundary)
     if lat is None:
-        for city, coords in BUILTIN_PK_PLACES.items():
-            if city in loc_lower or loc_lower in city:
-                lat, lon = coords
+        all_builtin = sorted(BUILTIN_PK_PLACES.keys(), key=len, reverse=True)
+        for key in all_builtin:
+            if re.search(rf"\b{re.escape(key)}\b", spec_lower):
+                b_prov = BUILTIN_PK_CITY_PROVINCE.get(key) or (
+                    BUILTIN_PK_DISTRICTS[key][2] if key in BUILTIN_PK_DISTRICTS else None
+                )
+                if province_hints and b_prov and b_prov not in province_hints:
+                    continue
+                lat, lon = BUILTIN_PK_PLACES[key]
+                resolved_place = key.title()
+                if key in BUILTIN_PK_DISTRICTS and (key not in BUILTIN_PK_CITY_PROVINCE or has_district_word):
+                    precision = "district"
+                elif has_district_word:
+                    precision = "district"
+                elif has_exact_word:
+                    precision = "exact"
+                else:
+                    precision = "city"
                 break
 
-    # 3. SQLite geocode_cache + Open-Meteo fallback
+    # 3. SQLite geocode_cache + Open-Meteo fallback (with inside_pakistan + province & ambiguity guards)
     if lat is None:
-        cached = get_cached_geocode(loc_lower, db_path=db_path)
+        cache_key = f"{spec_lower}|{','.join(sorted(province_hints))}" if province_hints else spec_lower
+        cached = get_cached_geocode(cache_key, db_path=db_path)
         if cached is not None:
-            lat, lon = cached["lat"], cached["lon"]
+            c_lat, c_lon = cached["lat"], cached["lon"]
+            m_name = cached.get("matched_name") or ""
+            if c_lat is not None and c_lon is not None and inside_pakistan(c_lat, c_lon):
+                lat, lon = c_lat, c_lon
+                if "|" in m_name:
+                    resolved_place, precision = m_name.rsplit("|", 1)
+                else:
+                    resolved_place = m_name or specific_query
+                    precision = "district" if has_district_word else ("exact" if has_exact_word else "city")
         elif geocode_fn is not None:
-            res = geocode_fn(loc)
-            if res is not None:
-                lat, lon, matched = res
-                save_cached_geocode(loc_lower, lat, lon, matched, db_path=db_path)
+            if geocode_fn is _geocode_open_meteo_pk:
+                candidates = _geocode_open_meteo_pk_candidates(specific_query)
+                sel = _select_geocoder_candidate(candidates, province_hints, has_district_word, has_exact_word)
             else:
-                save_cached_geocode(loc_lower, None, None, "", db_path=db_path)
+                raw_res = geocode_fn(specific_query)
+                if isinstance(raw_res, list):
+                    sel = _select_geocoder_candidate(raw_res, province_hints, has_district_word, has_exact_word)
+                elif isinstance(raw_res, tuple) and len(raw_res) >= 3:
+                    rlat, rlon, rname = float(raw_res[0]), float(raw_res[1]), str(raw_res[2])
+                    if inside_pakistan(rlat, rlon):
+                        rprec = str(raw_res[3]) if len(raw_res) >= 4 else (
+                            "district" if has_district_word else ("exact" if has_exact_word else "city")
+                        )
+                        sel = (rlat, rlon, rname, rprec)
+                    else:
+                        sel = None
+                else:
+                    sel = None
+
+            if sel is not None:
+                lat, lon, resolved_place, precision = sel
+                save_cached_geocode(cache_key, lat, lon, f"{resolved_place}|{precision}", db_path=db_path)
+            else:
+                save_cached_geocode(cache_key, None, None, "", db_path=db_path)
 
     if lat is None or lon is None or not inside_pakistan(lat, lon):
-        return {"lat": None, "lon": None, "national": True, "nearest_point_id": None}
+        if loc_provinces:
+            return {
+                "lat": None,
+                "lon": None,
+                "national": True,
+                "nearest_point_id": None,
+                "location_precision": "province",
+                "resolved_place": ", ".join(loc_provinces),
+            }
+        return {
+            "lat": None,
+            "lon": None,
+            "national": True,
+            "nearest_point_id": None,
+            "location_precision": "unknown",
+            "resolved_place": "Pakistan",
+        }
 
     # Find nearest watch point within 50 km for nearby Conditions telemetry
     nearest_id = None
@@ -530,7 +970,14 @@ def geocode_incident_location(
             best_dist = d
             nearest_id = wp["id"]
 
-    return {"lat": lat, "lon": lon, "national": False, "nearest_point_id": nearest_id}
+    return {
+        "lat": lat,
+        "lon": lon,
+        "national": False,
+        "nearest_point_id": nearest_id,
+        "location_precision": precision,
+        "resolved_place": resolved_place,
+    }
 
 
 def compute_severity(
@@ -786,6 +1233,54 @@ def decide_tools_for_incident(
     return ["find_corroboration"]
 
 
+def _find_existing_db_dedup_match(
+    inc: dict[str, Any],
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict[str, Any] | None:
+    """Find an existing active incident in SQLite matching the same event within 24h."""
+    from db import get_connection
+
+    try:
+        pub_dt = datetime.fromisoformat(str(inc["published_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    t_norm = _norm_title(inc["title"])
+    t_tokens = {w for w in t_norm.split() if len(w) >= 4}
+    loc_norm = (inc.get("location_text") or "").lower().strip()
+    is_rep = 1 if inc.get("is_replay") else 0
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT dedup_key, title, category, location_text, lat, lon, deaths, injured, sources_json, published_at "
+            "FROM incidents WHERE active = 1 AND is_replay = ?",
+            (is_rep,),
+        ).fetchall()
+
+    for r in rows:
+        if r["dedup_key"] == inc["dedup_key"]:
+            return {**dict(r), "sources": json.loads(r["sources_json"] or "[]")}
+        try:
+            r_dt = datetime.fromisoformat(str(r["published_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if abs((pub_dt - r_dt).total_seconds()) > 24 * 3600:
+            continue
+        r_norm = _norm_title(r["title"])
+        sim = difflib.SequenceMatcher(None, t_norm, r_norm).ratio()
+        if sim >= 0.55:
+            return {**dict(r), "sources": json.loads(r["sources_json"] or "[]")}
+
+        same_cat = r["category"] == inc.get("category")
+        same_place = bool(loc_norm and (r["location_text"] or "").lower().strip() == loc_norm)
+        if not same_place and inc.get("lat") is not None and r["lat"] is not None:
+            same_place = haversine_km(float(inc["lat"]), float(inc["lon"]), float(r["lat"]), float(r["lon"])) <= 30.0
+        if same_cat and same_place:
+            r_tokens = {w for w in r_norm.split() if len(w) >= 4}
+            if sim >= 0.35 or len(t_tokens & r_tokens) >= 3:
+                return {**dict(r), "sources": json.loads(r["sources_json"] or "[]")}
+    return None
+
+
 def verify_incident_agent(
     incident: dict[str, Any],
     db_path: Path | str = DEFAULT_DB_PATH,
@@ -1023,7 +1518,12 @@ def process_incidents_pipeline(
 
     geo_kept: list[dict[str, Any]] = []
     for inc in deduped:
-        geo = geocode_incident_location(inc["location_text"], watch_points, db_path=db_path)
+        geo = geocode_incident_location(
+            inc["location_text"],
+            watch_points,
+            db_path=db_path,
+            headline=inc["title"],
+        )
         country = str(inc.get("country") or "unknown").strip().lower()
         if geo["national"] and country != "pakistan":
             drops["unknown"] += 1
@@ -1035,6 +1535,25 @@ def process_incidents_pipeline(
                 )
             continue
         inc.update(geo)
+        # Cross-cycle dedup against existing active incidents within 24h in SQLite
+        existing_match = _find_existing_db_dedup_match(inc, db_path=db_path)
+        if existing_match is not None:
+            merged_sources = list(existing_match["sources"])
+            seen_u = {s.get("url") for s in merged_sources}
+            for s in inc["sources"]:
+                if s.get("url") not in seen_u:
+                    seen_u.add(s.get("url"))
+                    merged_sources.append(s)
+            outlets = {s.get("name") for s in merged_sources if s.get("name")}
+            inc["dedup_key"] = existing_match["dedup_key"]
+            inc["sources"] = merged_sources
+            inc["source_count"] = len(outlets)
+            inc["confirmed"] = len(outlets) >= 2
+            if existing_match.get("deaths") is not None and inc.get("deaths") is None:
+                inc["deaths"] = existing_match["deaths"]
+            if existing_match.get("injured") is not None and inc.get("injured") is None:
+                inc["injured"] = existing_match["injured"]
+
         inc["severity"] = compute_severity(
             inc["category"],
             inc.get("deaths"),
@@ -1114,6 +1633,7 @@ def process_incidents_pipeline(
                 "severity": inc["severity"],
                 "status": inc["status"],
                 "location_text": inc["location_text"],
+                "location_precision": inc.get("location_precision", "unknown" if inc.get("national") else "city"),
                 "lat": inc["lat"],
                 "lon": inc["lon"],
                 "national": inc["national"],
@@ -1190,6 +1710,7 @@ def sync_usgs_earthquakes(
                 "severity": sev,
                 "status": "ongoing",
                 "location_text": q["place"],
+                "location_precision": "exact",
                 "lat": q["lat"],
                 "lon": q["lon"],
                 "national": False,
@@ -1230,13 +1751,24 @@ def sync_usgs_earthquakes(
 
 
 def cleanup_outside_pakistan(db_path: Path = DEFAULT_DB_PATH) -> int:
-    """Remove any already-stored incidents outside Pakistan or excluded by the Part C impact guard."""
+    """Remove incidents outside Pakistan / failing guards, purge bad cache, and fix location_precision."""
     from db import get_connection
 
     removed = 0
+    watch_points = load_watch_points()
     with get_connection(db_path) as conn:
+        # Remove invalid or province-level entries from geocode_cache
+        cache_rows = conn.execute("SELECT place_key, lat, lon FROM geocode_cache").fetchall()
+        for cr in cache_rows:
+            pk = (cr["place_key"] or "").strip().lower()
+            base_pk = pk.split("|", 1)[0]
+            if base_pk in PROVINCE_ALIASES or base_pk in {"pakistan", "nationwide", "national", "unknown", ""}:
+                conn.execute("DELETE FROM geocode_cache WHERE place_key = ?", (cr["place_key"],))
+            elif cr["lat"] is not None and cr["lon"] is not None and not inside_pakistan(float(cr["lat"]), float(cr["lon"])):
+                conn.execute("DELETE FROM geocode_cache WHERE place_key = ?", (cr["place_key"],))
+
         rows = conn.execute(
-            "SELECT id, title, lat, lon FROM incidents"
+            "SELECT id, dedup_key, category, title, location_text, lat, lon, national, location_precision FROM incidents"
         ).fetchall()
         bad_ids = [
             r["id"]
@@ -1250,4 +1782,35 @@ def cleanup_outside_pakistan(db_path: Path = DEFAULT_DB_PATH) -> int:
             placeholders = ",".join("?" for _ in bad_ids)
             conn.execute(f"DELETE FROM incidents WHERE id IN ({placeholders})", bad_ids)
             removed = len(bad_ids)
+
+        bad_set = set(bad_ids)
+        for r in rows:
+            if r["id"] in bad_set:
+                continue
+            if str(r["dedup_key"]).startswith("usgs_"):
+                if r["location_precision"] != "exact":
+                    conn.execute(
+                        "UPDATE incidents SET location_precision = 'exact', national = 0 WHERE id = ?",
+                        (r["id"],),
+                    )
+                continue
+            geo = geocode_incident_location(
+                r["location_text"],
+                watch_points,
+                db_path=db_path,
+                geocode_fn=None,
+                headline=r["title"],
+            )
+            new_prec = geo["location_precision"]
+            new_lat = geo["lat"]
+            new_lon = geo["lon"]
+            new_nat = 1 if geo["national"] else 0
+            new_nearest = geo["nearest_point_id"]
+            # If offline lookup returned unknown, preserve previously verified Open-Meteo city/district coords
+            if new_prec == "unknown" and r["lat"] is not None and r["lon"] is not None and not r["national"]:
+                continue
+            conn.execute(
+                "UPDATE incidents SET lat = ?, lon = ?, national = ?, nearest_point_id = ?, location_precision = ? WHERE id = ?",
+                (new_lat, new_lon, new_nat, new_nearest, new_prec, r["id"]),
+            )
     return removed

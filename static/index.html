@@ -568,17 +568,37 @@
       });
     }
 
+    function formatPlaceLabel(inc) {
+      const prec = inc.location_precision || (inc.national ? "unknown" : "city");
+      const place = inc.location_text || "Pakistan";
+      if (prec === "district") return `Approximate: ${place}`;
+      if (prec === "province") return `Region-wide: ${place}`;
+      if (prec === "unknown" || inc.national) return "National";
+      return place;
+    }
+
+    function outletNamesText(inc) {
+      const names = [...new Set((inc.sources || []).map((s) => s.name).filter(Boolean))];
+      if (!names.length) return `${inc.source_count || 1} outlet`;
+      return names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
+    }
+
     function renderNationalTicker() {
       const el = document.getElementById("national-ticker");
       if (!state.national.length) {
         el.innerHTML = `<span style="color: var(--muted);">No nationwide (unlocalized) incidents right now.</span>`;
         return;
       }
-      el.innerHTML = state.national.map((inc, idx) => `
+      el.innerHTML = state.national.map((inc, idx) => {
+        const regTag = inc.location_precision === "province" && inc.location_text
+          ? `Region-wide (${escapeHtml(inc.location_text)}) `
+          : "";
+        return `
         <span class="ticker-item" data-nat-idx="${idx}">
-          [${escapeHtml(inc.severity.toUpperCase())}] ${escapeHtml(inc.title)}
+          [${escapeHtml(inc.severity.toUpperCase())}] ${regTag}${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(inc.title)}
         </span>
-      `).join("");
+      `;
+      }).join("");
       el.querySelectorAll("[data-nat-idx]").forEach((node) => {
         node.addEventListener("click", () => showIncidentCard(state.national[Number(node.dataset.natIdx)]));
       });
@@ -598,13 +618,17 @@
       const feedEl = document.getElementById("incident-feed");
       feedEl.innerHTML = headlineItems.length ? headlineItems.map((inc, idx) => {
         const icon = CATEGORY_ICONS[inc.category] || "\u2022";
-        const placeTag = inc.national ? `<span class="meta-tag" style="color: var(--info);">National</span>` : escapeHtml(inc.location_text || "Pakistan");
+        const placeLabel = formatPlaceLabel(inc);
+        const isRegion = inc.national || inc.location_precision === "province" || inc.location_precision === "unknown";
+        const placeTag = isRegion
+          ? `<span class="meta-tag" style="color: var(--info);">${escapeHtml(placeLabel)}</span>`
+          : escapeHtml(placeLabel);
         const titleTxt = (state.urduHeadlines && inc.reason_ur) ? inc.reason_ur : inc.title;
         return `
         <div class="feed-item" data-inc-idx="${idx}">
           <div class="feed-top">
             <span style="color: var(--${inc.severity}); font-weight: 700;">${icon} ${escapeHtml(inc.severity.toUpperCase())}</span>
-            <span>${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${inc.source_count} outlet${inc.source_count === 1 ? "" : "s"}</span>
+            <span>${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${escapeHtml(outletNamesText(inc))}</span>
           </div>
           <div class="feed-title" style="${state.urduHeadlines ? "direction:rtl;text-align:right;" : ""}">${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(titleTxt)}</div>
           <div style="font-size: 10.5px; color: var(--muted); margin-top: 3px;">${placeTag}</div>
@@ -625,10 +649,12 @@
       if (!state.showIncidents) return;
       for (const inc of items) {
         if (inc.lat == null || inc.lon == null) continue;
+        if (inc.location_precision === "province" || inc.location_precision === "unknown") continue;
         const el = document.createElement("div");
         el.className = `incident-marker sev-bg-${inc.severity} ${inc.confirmed ? "confirmed" : "single"}`;
         el.textContent = CATEGORY_ICONS[inc.category] || "\u2022";
-        el.title = `${inc.title} (${inc.severity.toUpperCase()})`;
+        const precPrefix = inc.location_precision === "district" ? `Approximate: ${inc.location_text} — ` : "";
+        el.title = `${precPrefix}${inc.title} (${inc.severity.toUpperCase()})`;
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
           map.flyTo({ center: [inc.lon, inc.lat], zoom: Math.max(map.getZoom(), 8.2), speed: 1.2 });
@@ -715,8 +741,8 @@
         <div class="detail-meta">
           ${replayTag}
           ${confTag}
-          <span class="meta-tag">${escapeHtml(inc.location_text || "Pakistan")}</span>
-          <span class="meta-tag">${escapeHtml(hoursAgoText(inc.published_at))}</span>
+          <span class="meta-tag">${escapeHtml(formatPlaceLabel(inc))}</span>
+          <span class="meta-tag">${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${escapeHtml(outletNamesText(inc))}</span>
         </div>
         <div class="detail-block">
           <div class="detail-label">Briefing (EN / UR)</div>

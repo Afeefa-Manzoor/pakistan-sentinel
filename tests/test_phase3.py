@@ -611,6 +611,265 @@ def test_counts_consistent(tmp_path):
         db.DEFAULT_DB_PATH = orig_db
 
 
+def test_location_precision_rules(tmp_path):
+    from fastapi.testclient import TestClient
+
+    import db
+    from app import app
+    from db import upsert_incident
+
+    db_file = tmp_path / "precision.db"
+    init_db(db_file)
+    wps = load_watch_points()
+
+    # Province-level MUST never pin to a city even if geocoder would return a bad match
+    prov_geo = geocode_incident_location(
+        "Punjab",
+        wps,
+        db_path=db_file,
+        geocode_fn=lambda _: (26.14366, 68.96088, "Punjab"),
+    )
+    assert prov_geo["location_precision"] == "province"
+    assert prov_geo["national"] is True
+    assert prov_geo["lat"] is None
+
+    # District-level resolves with district precision
+    dist_geo = geocode_incident_location("Washuk district, Balochistan", wps, db_path=db_file, geocode_fn=None)
+    assert dist_geo["location_precision"] == "district"
+    assert dist_geo["national"] is False
+    assert dist_geo["lat"] is not None
+
+    # City-level resolves as city
+    city_geo = geocode_incident_location("Lahore", wps, db_path=db_file, geocode_fn=None)
+    assert city_geo["location_precision"] == "city"
+    assert city_geo["national"] is False
+
+    # Highway / interchange resolves as exact
+    exact_geo = geocode_incident_location("Kot Momin", wps, db_path=db_file, geocode_fn=None)
+    assert exact_geo["location_precision"] == "exact"
+    assert exact_geo["national"] is False
+
+    # API keeps province/unknown unpinned in national_items even if lat/lon were stored
+    curr_now = datetime.now(timezone.utc)
+    upsert_incident(
+        {
+            "dedup_key": "prov_bug",
+            "title": "Fog closes motorways across Punjab",
+            "category": "weather_hazard",
+            "severity": "serious",
+            "status": "ongoing",
+            "location_text": "Punjab",
+            "location_precision": "province",
+            "lat": 26.14,
+            "lon": 68.96,
+            "national": 0,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/p1"}],
+            "reason_en": "Fog",
+            "reason_ur": "دھند",
+            "published_at": curr_now.isoformat(),
+            "expires_at": (curr_now + timedelta(hours=24)).isoformat(),
+        },
+        db_path=db_file,
+    )
+    orig_db = db.DEFAULT_DB_PATH
+    try:
+        db.DEFAULT_DB_PATH = db_file
+        data = TestClient(app).get("/api/incidents").json()
+        assert data["map_count"] == 0
+        assert data["national_count"] == 1
+        assert data["national"][0]["lat"] is None
+        assert data["national"][0]["location_precision"] == "province"
+    finally:
+        db.DEFAULT_DB_PATH = orig_db
+
+
+def test_ambiguous_name_handling_and_wrong_match_guards(tmp_path):
+    db_file = tmp_path / "ambig.db"
+    init_db(db_file)
+    wps = load_watch_points()
+
+    # Ambiguous geocoder candidates in two provinces, NO province hint in headline -> unlocated
+    ambiguous_candidates = [
+        {"name": "Fatehpur", "latitude": 31.18, "longitude": 71.21, "admin1": "Punjab", "feature_code": "PPL"},
+        {"name": "Fatehpur", "latitude": 28.44, "longitude": 67.61, "admin1": "Balochistan", "feature_code": "PPL"},
+    ]
+    geo_ambig = geocode_incident_location(
+        "Fatehpur",
+        wps,
+        db_path=db_file,
+        geocode_fn=lambda _: ambiguous_candidates,
+        headline="Flash flood damages bridge in Fatehpur",
+    )
+    assert geo_ambig["national"] is True
+    assert geo_ambig["lat"] is None
+    assert geo_ambig["location_precision"] == "unknown"
+
+    # Same ambiguous candidates, WITH province hint in headline -> picks Balochistan candidate
+    geo_disambig = geocode_incident_location(
+        "Fatehpur",
+        wps,
+        db_path=db_file,
+        geocode_fn=lambda _: ambiguous_candidates,
+        headline="Flash flood damages bridge in Balochistan's Fatehpur",
+    )
+    assert geo_disambig["national"] is False
+    assert geo_disambig["lat"] == 28.44
+    assert geo_disambig["lon"] == 67.61
+
+    # Geocoder candidate outside Pakistan must be rejected
+    outside_only = [
+        {"name": "Kabul", "latitude": 34.55, "longitude": 69.20, "admin1": "Kabul", "feature_code": "PPLC"},
+    ]
+    geo_out = geocode_incident_location("Kabul", wps, db_path=db_file, geocode_fn=lambda _: outside_only)
+    assert geo_out["national"] is True
+    assert geo_out["lat"] is None
+
+    # Built-in places / watch points preferred over geocoder (geocoder not called)
+    called = False
+
+    def fail_if_called(_):
+        nonlocal called
+        called = True
+        return []
+
+    geo_builtin = geocode_incident_location("Multan", wps, db_path=db_file, geocode_fn=fail_if_called)
+    assert called is False
+    assert geo_builtin["national"] is False
+    assert geo_builtin["location_precision"] == "city"
+
+
+def test_window_filter_asia_karachi_and_unparseable_dates(tmp_path):
+    from db import upsert_incident
+    from news import parse_entry_pkt
+
+    # Unparseable / missing date must return None
+    assert parse_entry_pkt({}) is None
+    assert parse_entry_pkt({"published": "not-a-real-date"}) is None
+    assert parse_entry_pkt({"published": "Thu, 03 Dec 2026 08:00:00 +0000"}) is not None
+
+    db_file = tmp_path / "window_pkt.db"
+    init_db(db_file)
+    # 13:00 PKT = 08:00 UTC
+    now_iso = "2026-12-03T13:00:00+05:00"
+    future_exp = "2026-12-05T13:00:00+05:00"
+
+    upsert_incident(
+        {
+            "dedup_key": "recent_4h",
+            "title": "Recent 4h incident",
+            "category": "road_traffic",
+            "severity": "notable",
+            "status": "closed",
+            "location_text": "Lahore",
+            "location_precision": "city",
+            "lat": 31.55,
+            "lon": 74.35,
+            "national": 0,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/r4"}],
+            "reason_en": "Closed",
+            "reason_ur": "بند",
+            "published_at": "2026-12-03T09:00:00+05:00",
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+    upsert_incident(
+        {
+            "dedup_key": "older_10h",
+            "title": "Older 10h incident",
+            "category": "road_traffic",
+            "severity": "notable",
+            "status": "closed",
+            "location_text": "Multan",
+            "location_precision": "city",
+            "lat": 30.19,
+            "lon": 71.47,
+            "national": 0,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/r10"}],
+            "reason_en": "Closed",
+            "reason_ur": "بند",
+            "published_at": "2026-12-03T03:00:00+05:00",
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+    upsert_incident(
+        {
+            "dedup_key": "bad_date",
+            "title": "Corrupt date incident",
+            "category": "road_traffic",
+            "severity": "notable",
+            "status": "closed",
+            "location_text": "Karachi",
+            "location_precision": "city",
+            "lat": 24.86,
+            "lon": 67.01,
+            "national": 0,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/bad"}],
+            "reason_en": "Closed",
+            "reason_ur": "بند",
+            "published_at": "not-a-date",
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+
+    rows_6h = get_incidents(include_replay=False, hours=6, now_iso=now_iso, db_path=db_file)
+    assert [r["dedup_key"] for r in rows_6h] == ["recent_4h"]
+
+    rows_24h = get_incidents(include_replay=False, hours=24, now_iso=now_iso, db_path=db_file)
+    assert [r["dedup_key"] for r in rows_24h] == ["recent_4h", "older_10h"]
+
+
+def test_replay_off_by_default(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import db
+    from app import app
+    from db import upsert_incident
+
+    monkeypatch.delenv("REPLAY", raising=False)
+    db_file = tmp_path / "replay_default.db"
+    init_db(db_file)
+
+    curr_now = datetime.now(timezone.utc)
+    upsert_incident(
+        {
+            "dedup_key": "replay_only",
+            "title": "Past 2022 flood",
+            "category": "weather_hazard",
+            "severity": "critical",
+            "status": "ongoing",
+            "location_text": "Pakistan",
+            "location_precision": "unknown",
+            "national": 1,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/old"}],
+            "reason_en": "Past flood",
+            "reason_ur": "پرانا سیلاب",
+            "published_at": "2022-08-26T12:00:00+00:00",
+            "expires_at": (curr_now + timedelta(hours=24)).isoformat(),
+            "is_replay": 1,
+        },
+        db_path=db_file,
+    )
+
+    orig_db = db.DEFAULT_DB_PATH
+    try:
+        db.DEFAULT_DB_PATH = db_file
+        client = TestClient(app)
+        assert client.get("/api/health").json()["replay_mode"] is False
+        live_res = client.get("/api/incidents").json()
+        assert live_res["replay"] is False
+        assert live_res["total"] == 0
+
+        rep_res = client.get("/api/incidents?replay=true").json()
+        assert rep_res["replay"] is True
+        assert rep_res["total"] == 1
+    finally:
+        db.DEFAULT_DB_PATH = orig_db
+
+
+
 
 
 
