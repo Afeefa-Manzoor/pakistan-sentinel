@@ -308,7 +308,7 @@ def log_agent_activity(
     result: str,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> None:
-    """Append an agent step to agent_activity."""
+    """Append an agent step to agent_activity with explicit UTC timezone."""
     now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     with get_connection(db_path) as conn:
         conn.execute(

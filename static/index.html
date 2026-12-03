@@ -1045,19 +1045,42 @@
       `;
     }
 
+    const PKT_FORMATTER = new Intl.DateTimeFormat("en-PK", {
+      timeZone: "Asia/Karachi",
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+    const PKT_SHORT_FORMATTER = new Intl.DateTimeFormat("en-PK", {
+      timeZone: "Asia/Karachi",
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    function parseIsoDate(iso) {
+      if (!iso || typeof iso !== "string") return null;
+      let clean = iso.trim();
+      if (!clean.endsWith("Z") && !/[+-]\d{2}:\d{2}$/.test(clean)) {
+        clean += "Z";
+      }
+      const d = new Date(clean);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+
     function hoursAgoText(iso) {
-      if (!iso) return "--";
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return iso;
+      const d = parseIsoDate(iso);
+      if (!d) return "--";
       const hrs = Math.max(0, Math.round((Date.now() - d.getTime()) / 3600000));
       return hrs === 0 ? "published <1 hour ago" : `published ${hrs} hour${hrs === 1 ? "" : "s"} ago`;
     }
 
     function formatHHMM(iso) {
-      if (!iso) return "--:--";
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return "--:--";
-      return d.toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour12: false, hour: "2-digit", minute: "2-digit" });
+      const d = parseIsoDate(iso);
+      if (!d) return "--:--";
+      return PKT_SHORT_FORMATTER.format(d);
     }
 
     function escapeHtml(v) {
@@ -1204,7 +1227,7 @@
     });
 
     function tickClock() {
-      document.getElementById("pkt-clock").textContent = new Date().toLocaleTimeString("en-PK", { timeZone: "Asia/Karachi", hour12: false });
+      document.getElementById("pkt-clock").textContent = PKT_FORMATTER.format(new Date());
     }
     tickClock();
     setInterval(tickClock, 1000);

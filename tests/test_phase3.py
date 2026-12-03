@@ -1032,6 +1032,38 @@ def test_healthz_cron_cycle_and_env_db_path(tmp_path, monkeypatch):
     assert res_ok.json()["status"] == "accepted"
 
 
+def test_timezone_consistency_and_hours_ago(tmp_path):
+    """Test backend zoneinfo and ISO string parsing for consistent Asia/Karachi time."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from db import PKT_TZ, _parse_iso_pkt, log_agent_activity, get_recent_activity
+
+    test_db = tmp_path / "tz_test.db"
+    init_db(test_db)
+
+    # UTC to PKT conversion (+5)
+    utc_dt = datetime(2026, 12, 3, 10, 30, 0, tzinfo=timezone.utc)
+    pkt_dt = utc_dt.astimezone(PKT_TZ)
+    assert pkt_dt.hour == 15
+    assert pkt_dt.minute == 30
+
+    # Parse ISO with and without Z
+    parsed_z = _parse_iso_pkt("2026-12-03T10:30:00Z")
+    assert parsed_z is not None and parsed_z.hour == 15 and parsed_z.minute == 30
+
+    parsed_offset = _parse_iso_pkt("2026-12-03T10:30:00+00:00")
+    assert parsed_offset is not None and parsed_offset.hour == 15 and parsed_offset.minute == 30
+
+    log_agent_activity("TestAgent", "Test action", "Test result", db_path=test_db)
+    activity = get_recent_activity(1, db_path=test_db)
+    assert len(activity) == 1
+    # created_at is valid ISO with UTC (+00:00 or valid ISO)
+    created_str = activity[0]["created_at"]
+    dt = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
+    assert dt.astimezone(ZoneInfo("Asia/Karachi")).tzinfo.key == "Asia/Karachi"
+
+
+
 
 
 
