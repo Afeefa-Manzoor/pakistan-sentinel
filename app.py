@@ -186,6 +186,11 @@ async def lifespan(_app: FastAPI):
     points = load_watch_points(WATCH_POINTS_CSV)
     upsert_points(points)
 
+    is_serverless = os.getenv("VERCEL") == "1" or os.getenv("DISABLE_SCHEDULER", "0").strip() == "1"
+    if is_serverless:
+        yield
+        return
+
     threading.Thread(target=refresh_all_points, daemon=True).start()
 
     scheduler = BackgroundScheduler(timezone="UTC")

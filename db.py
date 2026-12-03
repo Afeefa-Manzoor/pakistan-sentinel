@@ -10,7 +10,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 PKT_TZ = ZoneInfo("Asia/Karachi")
-_BASE_DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "sentinel.db"
+_BASE_DEFAULT_DB_PATH = (
+    Path("/tmp/sentinel.db")
+    if os.getenv("VERCEL") == "1"
+    else Path(__file__).resolve().parent / "data" / "sentinel.db"
+)
 DEFAULT_DB_PATH = Path(os.getenv("DB_PATH", "").strip() or _BASE_DEFAULT_DB_PATH)
 _INIT_DEFAULT_DB_PATH = DEFAULT_DB_PATH
 
