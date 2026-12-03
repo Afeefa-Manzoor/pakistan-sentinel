@@ -16,13 +16,17 @@ Agents check each point on a schedule and set its colour with a written reason a
 Winter profile first (fog, smog, road closures, mountain hazards).
 Region profiles: plains_fog (Punjab, north Sindh), mountain (GB, north KP), coastal (Karachi, Gwadar), arid (Balochistan). Rules differ per profile and live in a config file, not in code.
 
-Planned agents (later phases): Watcher (plain scheduled code), News agent, Verifier agent, Briefing agent + checker (Google ADK + Gemini).
-Phase 1 uses NO Gemini and NO paid services.
+Planned agents (implemented across Phases 2–3):
+- Watcher (`fetch_weather.py` + `rules.py`): scheduled Open-Meteo telemetry + regional winter rules
+- ClassifierBatch (`agents.py`): 20-headline Gemini batch classifier with impact/private-crime guards, retry, and `gemini-flash-lite-latest` fallback
+- Precision Geocoder & Deduplicator (`agents.py`): `difflib` cross-outlet dedup, `inside_pakistan` polygon check, province disambiguation, and `location_precision` (`exact`/`city`/`district`/`province`/`unknown`)
+- VerifierAgent (`agents.py`): tool-using agent (`check_usgs`, `check_weather`, `find_corroboration`) with contradiction downgrade and ISPR official-statement handling
+- BriefingAgent + Checker (`agents.py`): English + Arabic-script Urdu cards verified by plain-code grounding/script checks
 
 ## RULES
-- Never print, log, or commit API keys. Keys only in .env.
-- Never invent data, coordinates, thresholds-as-facts, or sources.
-- Every alert must cite its source. Mark anything uncertain.
-- Ask before installing anything beyond fastapi, uvicorn, requests, python-dotenv, pytest, apscheduler; ask before deleting files.
+- Never print, log, or commit API keys or secrets. Configure via environment variables (`GOOGLE_API_KEY`, `DB_PATH`, `REPLAY`, `CRON_SECRET`); local keys only in `.env`.
+- Never invent data, coordinates, thresholds-as-facts, accuracy numbers, or persistence claims.
+- Every alert must cite its source. Mark single-source and approximate/unverified items clearly.
+- Ask before installing new packages or deleting files.
 - Do not touch any other project on this computer.
-- Commit locally with clear messages. Do NOT push; the user will say when.
+- Commit locally with clear messages. Push only when requested and after git hygiene + pytest checks pass.

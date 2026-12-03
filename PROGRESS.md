@@ -10,8 +10,12 @@
 - [x] Flood & Heat Keywords: Pre-filter expanded with flood, flooding, rain, rainfall, cloudburst, monsoon, glacier, GLOF, landslide, heatwave, heatstroke, dengue, drought + 3 real Dawn flood replay records
 - [x] Verification Agent with Tools: Tool-deciding agent (`check_usgs`, `check_weather`, `find_corroboration`), ISPR official statement bypass, downgrade on contradiction ("Contradicted by data"), failure defaulting to unverified, verification card section with evidence
 - [x] Polish: Consistent counts ("X on map, Y national" across topbar, incidents layer, headlines), "Reported by 2+ outlets" wording, private crime exclusion guard & classifier prompt rule, informational footer notice, 32 pytest tests passing, pushed to GitHub
+- [x] Accuracy & Freshness: `location_precision` (`exact`/`city`/`district`/`province`/`unknown`), province-pinning prevention, ambiguous-place disambiguation, `scripts/audit_locations.py` audit & DB cleanup, PKT window filtering (`6h`/`24h`/`48h`), `REPLAY=0` default everywhere
+- [x] UI Upgrade: Pakistan Place Search (`/api/place` with Open-Meteo conditions, 3 nearest watch points, 30 km incidents, 50 km reports), `6h`/`24h`/`48h` segmented control, compact left icon bar + drawer, OpenFreeMap `dark`/`positron` light-map toggle, mobile bottom sheets
+- [x] Deploy Prep: `Dockerfile` (python:3.12-slim, non-root `appuser`, `$PORT`), `.dockerignore`, `requirements.txt`, env-only config (`DB_PATH`, `REPLAY`, `CRON_SECRET`), `/healthz`, `POST /api/cycle` (`X-Cron-Secret` -> `202`), `DEPLOY.md`
+- [x] Docs: Comprehensive `README.md` (agentic architecture, tool verifier, data sources, evaluation method, honest limitations, OSIRIS MIT attribution, disclaimer), updated `AGENTS.md` and `PROGRESS.md`
 
 ## Next
-- [ ] Label `eval/headlines_to_label.csv` and run `python eval/run_eval.py`
-- [ ] Calibrate thresholds in `config/profiles.json` and `config/severity.json`
-- [ ] Deploy & prepare DevFest Pakistan 2026 submission
+- [ ] Human-label `eval/headlines_to_label.csv` and run `python eval/run_eval.py`
+- [ ] Calibrate placeholder thresholds in `config/profiles.json` and `config/severity.json`
+- [ ] Deploy to Google Cloud Run following `DEPLOY.md` & record DevFest Pakistan 2026 demo video
