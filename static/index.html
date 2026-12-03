@@ -694,8 +694,18 @@
       const checkedEl = document.getElementById("last-checked");
       if (data.is_updating) {
         checkedEl.textContent = "Updating...";
+        checkedEl.style.color = "var(--amber)";
+      } else if (data.last_error) {
+        checkedEl.textContent = "Error (retrying)";
+        checkedEl.style.color = "var(--critical)";
+        checkedEl.title = data.last_error;
       } else if (data.last_checked) {
         checkedEl.textContent = formatHHMM(data.last_checked);
+        checkedEl.style.color = "inherit";
+        checkedEl.title = "";
+      } else {
+        checkedEl.textContent = "--:--";
+        checkedEl.style.color = "inherit";
       }
 
       renderNationalTicker();

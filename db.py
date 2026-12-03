@@ -501,6 +501,21 @@ def get_source_health(db_path: str | Path = DEFAULT_DB_PATH) -> list[dict[str, A
     return [dict(r) for r in rows]
 
 
+def get_last_successful_check_utc(db_path: str | Path = DEFAULT_DB_PATH) -> str | None:
+    """Return the newest observation check timestamp from the database, if any."""
+    try:
+        with get_connection(db_path) as conn:
+            row = conn.execute("SELECT MAX(checked_at) FROM observations").fetchone()
+            if row and row[0]:
+                return str(row[0])
+            row_act = conn.execute("SELECT MAX(created_at) FROM agent_activity").fetchone()
+            if row_act and row_act[0]:
+                return str(row_act[0])
+    except Exception:
+        pass
+    return None
+
+
 def get_cached_geocode(place_key: str, db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any] | None:
     """Look up a cached geocoding result by normalized place_key."""
     with get_connection(db_path) as conn:

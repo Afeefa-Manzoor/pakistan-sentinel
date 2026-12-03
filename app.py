@@ -30,6 +30,7 @@ from db import (
     DEFAULT_DB_PATH,
     get_active_events,
     get_incidents,
+    get_last_successful_check_utc,
     get_latest_points_with_status,
     get_recent_activity,
     get_source_health,
@@ -54,6 +55,7 @@ REFRESH_INTERVAL_MINUTES = 15
 MAX_ARTICLES_PER_CYCLE = 40
 
 _last_refresh_utc: str | None = None
+_last_refresh_error: str | None = None
 _is_updating: bool = False
 _refresh_lock = threading.Lock()
 
@@ -101,7 +103,7 @@ def refresh_all_points(
     db_path: Path = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
     """Fetch live weather + run USGS/RSS/Gemini incident pipeline (non-overlapping)."""
-    global _last_refresh_utc, _is_updating
+    global _last_refresh_utc, _last_refresh_error, _is_updating
     if not _refresh_lock.acquire(blocking=False):
         return {"skipped": True, "reason": "refresh already in progress", "last_updated": _last_refresh_utc}
     _is_updating = True
@@ -149,6 +151,7 @@ def refresh_all_points(
             agent_stats = {"error": str(exc)}
 
         _last_refresh_utc = now.replace(microsecond=0).isoformat()
+        _last_refresh_error = None
         logger.info("Refreshed %d/%d points; agent_stats=%s", len(rows_to_save), len(points), agent_stats)
         return {
             "updated": len(rows_to_save),
@@ -156,6 +159,18 @@ def refresh_all_points(
             "counts": counts,
             "agents": agent_stats,
             "last_updated": _last_refresh_utc,
+            "error": None,
+        }
+    except Exception as exc:
+        _last_refresh_error = str(exc)
+        logger.error("Refresh cycle failed with error: %s", exc)
+        return {
+            "updated": 0,
+            "total": 0,
+            "counts": {"green": 0, "amber": 0, "red": 0, "grey": 0},
+            "agents": {},
+            "last_updated": _last_refresh_utc,
+            "error": str(exc),
         }
     finally:
         _is_updating = False
@@ -229,10 +244,12 @@ def healthz():
 
 @app.get("/api/health")
 def health():
+    last_checked = _last_refresh_utc or get_last_successful_check_utc()
     return {
         "status": "ok",
-        "last_updated": _last_refresh_utc,
+        "last_updated": last_checked,
         "is_updating": _is_updating,
+        "last_error": _last_refresh_error,
         "replay_mode": os.getenv("REPLAY", "0").strip() == "1",
     }
 
@@ -282,6 +299,7 @@ def api_incidents(replay: bool = Query(default=False), hours: int = Query(defaul
         else:
             map_items.append(r)
 
+    last_checked = _last_refresh_utc or get_last_successful_check_utc()
     return {
         "incidents": map_items,
         "national": national_items,
@@ -294,7 +312,8 @@ def api_incidents(replay: bool = Query(default=False), hours: int = Query(defaul
         "hours": hours,
         "replay": replay,
         "is_updating": _is_updating,
-        "last_checked": _last_refresh_utc,
+        "last_checked": last_checked,
+        "last_error": _last_refresh_error,
     }
 
 
