@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Header, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -220,6 +221,12 @@ def index():
     return FileResponse(index_file)
 
 
+@app.get("/healthz")
+def healthz():
+    """Lightweight liveness check for Cloud Run."""
+    return {"status": "ok"}
+
+
 @app.get("/api/health")
 def health():
     return {
@@ -228,6 +235,18 @@ def health():
         "is_updating": _is_updating,
         "replay_mode": os.getenv("REPLAY", "0").strip() == "1",
     }
+
+
+@app.post("/api/cycle")
+def trigger_cycle(x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret")):
+    """Trigger one background cycle when X-Cron-Secret matches CRON_SECRET (for Cloud Scheduler)."""
+    expected = os.getenv("CRON_SECRET", "").strip()
+    if not expected or not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
+        return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    if _refresh_lock.locked():
+        return JSONResponse({"status": "accepted", "detail": "Cycle already running"}, status_code=202)
+    threading.Thread(target=refresh_all_points, daemon=True).start()
+    return JSONResponse({"status": "accepted", "detail": "Cycle started in background"}, status_code=202)
 
 
 @app.post("/api/refresh")

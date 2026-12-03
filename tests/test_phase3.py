@@ -997,6 +997,42 @@ def test_place_radius_filters_and_time_filter(tmp_path, monkeypatch):
         db.DEFAULT_DB_PATH = orig_db
 
 
+def test_healthz_cron_cycle_and_env_db_path(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app as app_mod
+    import db
+    from app import app
+
+    custom_db = tmp_path / "env_configured.db"
+    monkeypatch.setenv("DB_PATH", str(custom_db))
+    assert db.resolve_db_path() == custom_db
+    init_db()
+    assert custom_db.exists()
+
+    client = TestClient(app)
+    hz = client.get("/healthz")
+    assert hz.status_code == 200
+    assert hz.json()["status"] == "ok"
+
+    # Search query length validation (> 80 chars rejected with 422)
+    long_q = "a" * 85
+    assert client.get(f"/api/place?q={long_q}").status_code == 422
+
+    # /api/cycle rejects when CRON_SECRET missing or mismatched
+    monkeypatch.setenv("CRON_SECRET", "top-secret-token")
+    assert client.post("/api/cycle").status_code == 401
+    assert client.post("/api/cycle", headers={"X-Cron-Secret": "wrong"}).status_code == 401
+
+    called = {"count": 0}
+    monkeypatch.setattr(app_mod, "refresh_all_points", lambda: called.__setitem__("count", called["count"] + 1))
+
+    res_ok = client.post("/api/cycle", headers={"X-Cron-Secret": "top-secret-token"})
+    assert res_ok.status_code == 202
+    assert res_ok.json()["status"] == "accepted"
+
+
+
 
 
 

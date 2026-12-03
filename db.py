@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,7 +10,21 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 PKT_TZ = ZoneInfo("Asia/Karachi")
-DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "sentinel.db"
+_BASE_DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "sentinel.db"
+DEFAULT_DB_PATH = Path(os.getenv("DB_PATH", "").strip() or _BASE_DEFAULT_DB_PATH)
+_INIT_DEFAULT_DB_PATH = DEFAULT_DB_PATH
+
+
+def resolve_db_path(db_path: str | Path | None = None) -> Path:
+    """Resolve SQLite DB path: explicit arg > monkeypatched DEFAULT_DB_PATH > DB_PATH env > default."""
+    if db_path is not None and Path(db_path) != _INIT_DEFAULT_DB_PATH:
+        return Path(db_path)
+    if DEFAULT_DB_PATH != _INIT_DEFAULT_DB_PATH:
+        return Path(DEFAULT_DB_PATH)
+    env_val = os.getenv("DB_PATH", "").strip()
+    if env_val:
+        return Path(env_val)
+    return Path(db_path) if db_path is not None else Path(DEFAULT_DB_PATH)
 
 PHASE2_EVENT_COLUMNS = {
     "id",
@@ -29,9 +44,9 @@ PHASE2_EVENT_COLUMNS = {
 }
 
 
-def get_connection(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
+def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
     """Open a SQLite connection with Row factory and foreign keys enabled."""
-    path = Path(db_path)
+    path = resolve_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
