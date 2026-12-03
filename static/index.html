@@ -220,9 +220,44 @@
     .health-stale { background: rgba(245, 158, 11, 0.22); color: #f59e0b; }
     .health-error { background: rgba(239, 68, 68, 0.22); color: #ef4444; }
 
+    /* Summary Banner & First-time Clarity */
+    .summary-banner {
+      position: fixed; top: 62px; left: 10px; right: 10px; z-index: 12;
+      background: rgba(10, 16, 28, 0.92); backdrop-filter: blur(8px);
+      border: 1px solid var(--panel-border); border-radius: 6px;
+      padding: 6px 14px; font-size: 12px; color: var(--text-soft);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .summary-banner-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .summary-highlight { color: var(--cyan); font-weight: 700; font-family: var(--font-mono); }
+    .btn-guide-pill {
+      background: var(--chip-bg); border: 1px solid var(--panel-border); color: var(--cyan);
+      border-radius: 12px; padding: 2px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .btn-guide-pill:hover { border-color: var(--cyan); }
+
+    /* Onboarding Overlay */
+    .guide-modal {
+      position: fixed; inset: 0; z-index: 9999; background: rgba(3, 7, 18, 0.78);
+      backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .guide-card {
+      background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 8px;
+      width: 100%; max-width: 480px; padding: 22px; box-shadow: 0 16px 36px rgba(0,0,0,0.6);
+    }
+    .guide-step {
+      display: flex; align-items: flex-start; gap: 12px; margin: 14px 0; font-size: 13px; line-height: 1.45;
+    }
+    .guide-num {
+      width: 24px; height: 24px; border-radius: 50%; background: var(--cyan); color: #020617;
+      font-weight: 700; font-family: var(--font-mono); display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; font-size: 12px;
+    }
+
     /* Right Rail */
     .right-rail {
-      position: fixed; top: 112px; right: 10px; bottom: 38px; width: 372px; z-index: 10;
+      position: fixed; top: 136px; right: 10px; bottom: 38px; width: 372px; z-index: 10;
       display: flex; flex-direction: column; gap: 8px;
     }
     .detail-card { padding: 13px 14px; max-height: 50%; overflow-y: auto; }
@@ -383,14 +418,25 @@
       <div>PKT <span class="clock-value" id="pkt-clock">--:--:--</span></div>
       <div>Checked <span class="clock-value" id="last-checked">--:--</span></div>
       <button class="btn-hud" id="btn-theme" type="button" title="Toggle light or dark basemap">LIGHT MAP</button>
-      <button class="btn-hud" id="btn-replay" type="button">REPLAY DEMO: OFF</button>
+      <button class="btn-hud" id="btn-replay" type="button">Demo: past real incidents (OFF)</button>
       <button class="btn-hud" id="btn-reset-view" type="button">PK VIEW</button>
       <button class="btn-hud" id="btn-refresh" type="button">REFRESH</button>
     </div>
   </header>
 
+  <!-- One-Line Summary Banner -->
+  <div class="summary-banner" id="summary-banner">
+    <div class="summary-banner-left">
+      <span>Today in Pakistan:</span>
+      <span class="summary-highlight" id="banner-counts">Loading live counts...</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <button class="btn-guide-pill" id="btn-open-guide" type="button">How to read map</button>
+    </div>
+  </div>
+
   <!-- National Ticker -->
-  <div class="national-ticker hud-panel">
+  <div class="national-ticker hud-panel" style="top: 96px;">
     <span class="ticker-label">NATIONAL</span>
     <div class="ticker-items" id="national-ticker">
       <span style="color: var(--muted);">No nationwide or region-wide incidents in this window.</span>
@@ -521,6 +567,31 @@
     Informational only. Follow official advice (NHMP 130). Conditions layer: winter rules, placeholder thresholds.
   </footer>
 
+  <!-- How to Read This Map Overlay -->
+  <div class="guide-modal" id="guide-modal" style="display: none;">
+    <div class="guide-card">
+      <div class="section-header" style="font-size: 14px; margin-bottom: 12px;">
+        <span>How to Read This Map</span>
+        <button class="drawer-close" id="btn-close-guide" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="guide-step">
+        <div class="guide-num">1</div>
+        <div><strong>Dots are verified incidents from news:</strong> Only disruption and public-safety reports inside Pakistan are mapped. Weather telemetry alone never turns dots red.</div>
+      </div>
+      <div class="guide-step">
+        <div class="guide-num">2</div>
+        <div><strong>Colour &amp; Ring:</strong> Colour shows severity (Red = Critical, Orange = Serious, Yellow = Notable, Blue = Info). A <strong>solid ring</strong> means reported by 2+ outlets; a <strong>dashed ring</strong> is single source.</div>
+      </div>
+      <div class="guide-step">
+        <div class="guide-num">3</div>
+        <div><strong>Click for details and sources:</strong> Click any pin or headline to view the bilingual briefing, verification evidence, nearby weather, and original news links.</div>
+      </div>
+      <div style="text-align: right; margin-top: 18px;">
+        <button class="btn-hud" id="btn-got-it-guide" type="button" style="padding: 7px 18px; font-weight: 700;">Got it</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const PAKISTAN_BOUNDS = [[52.0, 19.0], [86.0, 40.5]];
     const PAKISTAN_FIT_BOUNDS = [[60.87, 23.69], [77.84, 37.14]];
@@ -543,14 +614,14 @@
     };
 
     const CATEGORY_LABELS = {
-      weather_hazard: "Weather",
-      road_traffic: "Road/Traffic",
-      earthquake_disaster: "Quake",
-      accident_fire: "Accident/Fire",
-      security: "Security",
-      health: "Health",
-      civic: "Civic",
-      national_milestone: "Milestone",
+      weather_hazard: "Weather Hazard (Fog / Rain / Storm)",
+      road_traffic: "Road & Traffic Disruption",
+      earthquake_disaster: "Earthquake & Natural Disaster",
+      accident_fire: "Accident / Fire / Collapse",
+      security: "Public Safety & Security Alert",
+      health: "Public Health Warning",
+      civic: "Civic & Service Shutdown",
+      national_milestone: "National Milestone (Science / Space)",
     };
 
     const state = {
@@ -687,6 +758,9 @@
       document.getElementById("layer-cnt-incidents").textContent = `${nonQuakeCount}`;
       document.getElementById("layer-cnt-earthquakes").textContent = `${quakeCount}`;
       document.getElementById("feed-summary-text").textContent = summaryText;
+
+      const bannerText = `${mapCount} incident${mapCount === 1 ? "" : "s"} on the map, ${natCount} national \u2022 last checked ${formatHHMM(data.last_checked)}`;
+      document.getElementById("banner-counts").textContent = bannerText;
 
       const fewBanner = document.getElementById("few-reports-banner");
       fewBanner.style.display = (!state.replayMode && data.few_reports && state.hoursWindow === 24) ? "flex" : "none";
@@ -834,7 +908,15 @@
           <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">${placeTag}</div>
         </div>
       `;
-      }).join("") : `<div style="color: var(--muted); font-size: 13px;">No matching incidents in this window.</div>`;
+      }).join("") : `
+        <div style="padding: 16px 8px; text-align: center; color: var(--muted); font-size: 13px;">
+          <div style="margin-bottom: 8px;">No major incidents reported in the last ${state.hoursWindow}h.</div>
+          ${state.hoursWindow < 48 ? '<button class="btn-hud" id="btn-empty-48h" type="button" style="padding: 4px 10px; font-size: 11px;">Show last 48h</button>' : ''}
+        </div>
+      `;
+
+      const emptyBtn = document.getElementById("btn-empty-48h");
+      if (emptyBtn) emptyBtn.addEventListener("click", () => setHoursWindow(48));
 
       feedEl.querySelectorAll("[data-inc-idx]").forEach((node) => {
         node.addEventListener("click", () => {
@@ -1229,7 +1311,7 @@
       state.replayMode = !state.replayMode;
       const btn = e.currentTarget;
       btn.classList.toggle("active", state.replayMode);
-      btn.textContent = state.replayMode ? "REPLAY DEMO: ON" : "REPLAY DEMO: OFF";
+      btn.textContent = state.replayMode ? "Demo: past real incidents (ON)" : "Demo: past real incidents (OFF)";
       const pill = document.getElementById("mode-pill");
       pill.classList.toggle("replay-active", state.replayMode);
       document.getElementById("mode-text").textContent = state.replayMode ? "REPLAY DEMO \u2022 PAKISTAN" : "LIVE \u2022 PAKISTAN";
@@ -1246,6 +1328,27 @@
         btn.disabled = false; btn.textContent = "REFRESH";
       }
     });
+
+    // How to Read Map Overlay
+    const guideModal = document.getElementById("guide-modal");
+    const openGuideBtn = document.getElementById("btn-open-guide");
+    const closeGuideBtn = document.getElementById("btn-close-guide");
+    const gotItGuideBtn = document.getElementById("btn-got-it-guide");
+
+    function closeGuide() {
+      guideModal.style.display = "none";
+      try { sessionStorage.setItem("sentinel_guide_seen", "1"); } catch (e) {}
+    }
+
+    if (openGuideBtn) openGuideBtn.addEventListener("click", () => { guideModal.style.display = "flex"; });
+    if (closeGuideBtn) closeGuideBtn.addEventListener("click", closeGuide);
+    if (gotItGuideBtn) gotItGuideBtn.addEventListener("click", closeGuide);
+
+    try {
+      if (!sessionStorage.getItem("sentinel_guide_seen")) {
+        guideModal.style.display = "flex";
+      }
+    } catch (e) {}
 
     function tickClock() {
       document.getElementById("pkt-clock").textContent = PKT_FORMATTER.format(new Date());
