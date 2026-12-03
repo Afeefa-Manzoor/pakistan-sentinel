@@ -9,10 +9,12 @@
   <style>
     :root {
       --bg: #05080f;
-      --panel: rgba(9, 14, 24, 0.90);
-      --panel-border: rgba(56, 189, 248, 0.22);
-      --text: #e2e8f0;
-      --muted: #7c8da6;
+      --panel: rgba(9, 14, 24, 0.92);
+      --panel-sub: rgba(5, 8, 15, 0.68);
+      --panel-border: rgba(56, 189, 248, 0.24);
+      --text: #f1f5f9;
+      --text-soft: #cbd5e1;
+      --muted: #8fa1ba;
       --cyan: #38bdf8;
       --critical: #ef4444;
       --serious: #f97316;
@@ -21,14 +23,31 @@
       --green: #22c55e;
       --amber: #f59e0b;
       --grey: #64748b;
+      --chip-bg: rgba(255, 255, 255, 0.04);
+      --chip-border: rgba(255, 255, 255, 0.10);
+      --shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
       --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+    }
+
+    body.theme-light {
+      --bg: #eef2f6;
+      --panel: rgba(255, 255, 255, 0.94);
+      --panel-sub: rgba(241, 245, 249, 0.92);
+      --panel-border: rgba(15, 23, 42, 0.16);
+      --text: #0f172a;
+      --text-soft: #334155;
+      --muted: #475569;
+      --cyan: #0284c7;
+      --chip-bg: rgba(15, 23, 42, 0.05);
+      --chip-border: rgba(15, 23, 42, 0.12);
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
 
-    #map { position: fixed; inset: 0; width: 100%; height: 100%; background: #060a12; }
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; background: var(--bg); }
 
     .hud-grid-overlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 2;
@@ -37,61 +56,86 @@
         linear-gradient(90deg, rgba(56, 189, 248, 0.02) 1px, transparent 1px);
       background-size: 48px 48px;
     }
+    body.theme-light .hud-grid-overlay { display: none; }
 
     .hud-panel {
       background: var(--panel);
       border: 1px solid var(--panel-border);
       backdrop-filter: blur(10px);
-      border-radius: 6px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
     }
 
     /* Top Bar */
     .topbar {
-      position: fixed; top: 10px; left: 10px; right: 10px; height: 50px; z-index: 12;
-      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 12px;
+      position: fixed; top: 10px; left: 10px; right: 10px; min-height: 52px; z-index: 15;
+      display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; gap: 10px; flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+    .brand { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
     .live-pill {
-      display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 4px;
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 4px;
       background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45);
-      font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #fca5a5;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #ef4444;
     }
     .live-pill.replay-active {
-      background: rgba(139, 92, 246, 0.18); border-color: rgba(167, 139, 250, 0.55); color: #ddd6fe;
+      background: rgba(139, 92, 246, 0.18); border-color: rgba(139, 92, 246, 0.55); color: #8b5cf6;
     }
     .live-dot {
       width: 8px; height: 8px; border-radius: 50%; background: var(--critical);
       box-shadow: 0 0 8px var(--critical); animation: pulse-live 1.6s ease-in-out infinite;
     }
-    .live-pill.replay-active .live-dot { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
+    .live-pill.replay-active .live-dot { background: #8b5cf6; box-shadow: 0 0 8px #8b5cf6; }
 
-    .brand-title { font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan); }
+    .brand-title { font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 0.08em; color: var(--cyan); }
     .brand-sub { font-size: 10px; color: var(--muted); text-transform: uppercase; }
 
-    .status-strip { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; }
+    /* Place Search */
+    .search-form {
+      display: flex; align-items: center; gap: 4px; flex: 1; max-width: 270px; min-width: 170px;
+    }
+    .search-input {
+      width: 100%; background: var(--panel-sub); color: var(--text);
+      border: 1px solid var(--panel-border); border-radius: 5px;
+      padding: 6px 10px; font-size: 12.5px; outline: none;
+    }
+    .search-input:focus { border-color: var(--cyan); }
+    .search-input::placeholder { color: var(--muted); }
+
+    /* Time Segmented Control */
+    .seg-control {
+      display: inline-flex; background: var(--panel-sub); border: 1px solid var(--panel-border);
+      border-radius: 5px; overflow: hidden;
+    }
+    .seg-btn {
+      background: transparent; color: var(--muted); border: none; padding: 5px 9px;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active { background: var(--cyan); color: #04101a; }
+
+    .status-strip { display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; flex-wrap: wrap; }
     .stat-chip {
       display: flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 4px;
-      background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08);
+      background: var(--chip-bg); border: 1px solid var(--chip-border);
     }
     .stat-swatch { width: 8px; height: 8px; border-radius: 50%; }
 
-    .clock-group { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .clock-group { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; flex-wrap: wrap; }
     .clock-value { color: var(--text); font-weight: 600; }
 
     .btn-hud {
-      background: rgba(56, 189, 248, 0.12); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
-      border-radius: 4px; padding: 4px 9px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-      cursor: pointer;
+      background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 5px; padding: 5px 9px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
     }
     .btn-hud:hover { background: rgba(56, 189, 248, 0.24); }
-    .btn-hud.active { background: rgba(139, 92, 246, 0.28); border-color: #a78bfa; color: #ede9fe; }
+    .btn-hud.active { background: rgba(139, 92, 246, 0.24); border-color: #8b5cf6; color: var(--text); }
     .btn-hud:disabled { opacity: 0.5; cursor: wait; }
 
     /* National Ticker */
     .national-ticker {
-      position: fixed; top: 66px; left: 10px; right: 10px; height: 32px; z-index: 11;
-      display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px; overflow: hidden;
+      position: fixed; top: 68px; left: 10px; right: 10px; height: 34px; z-index: 12;
+      display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12.5px; overflow: hidden;
     }
     .ticker-label {
       font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
@@ -99,108 +143,154 @@
       padding: 2px 7px; border-radius: 3px; flex-shrink: 0;
     }
     .ticker-items { display: flex; gap: 18px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
-    .ticker-item { cursor: pointer; color: var(--text); font-size: 12px; }
+    .ticker-item { cursor: pointer; color: var(--text); font-size: 12.5px; }
     .ticker-item:hover { color: var(--cyan); text-decoration: underline; }
 
-    /* Left Rail */
-    .left-rail {
-      position: fixed; top: 106px; left: 10px; bottom: 10px; width: 262px; z-index: 10;
-      display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: thin;
+    /* Compact Left Icon Bar + Expandable Drawer */
+    .left-icon-bar {
+      position: fixed; top: 112px; left: 10px; z-index: 14;
+      display: flex; flex-direction: column; gap: 6px; padding: 6px;
     }
-    .section-card { padding: 10px 12px; }
+    .icon-btn {
+      position: relative; width: 38px; height: 38px; border-radius: 6px;
+      background: var(--chip-bg); border: 1px solid var(--chip-border);
+      color: var(--text); font-size: 17px; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .icon-btn:hover, .icon-btn.active {
+      border-color: var(--cyan); background: rgba(56, 189, 248, 0.18); color: var(--cyan);
+    }
+    .icon-btn .dot-ind {
+      position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+    }
+    .icon-btn.layer-off .dot-ind { background: var(--grey); }
+    .icon-btn::after {
+      content: attr(data-tooltip);
+      position: absolute; left: 46px; top: 50%; transform: translateY(-50%);
+      background: var(--panel); color: var(--text); border: 1px solid var(--panel-border);
+      padding: 4px 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px;
+      white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s;
+      box-shadow: var(--shadow); z-index: 25;
+    }
+    .icon-btn:hover::after { opacity: 1; }
+
+    .left-drawer {
+      position: fixed; top: 112px; left: 68px; width: 278px; max-height: calc(100vh - 156px);
+      z-index: 13; padding: 12px 14px; overflow-y: auto; display: none;
+    }
+    .left-drawer.open { display: block; }
+    .drawer-close {
+      background: transparent; border: none; color: var(--muted); font-size: 16px;
+      cursor: pointer; padding: 0 4px; line-height: 1;
+    }
+    .drawer-close:hover { color: var(--text); }
+
     .section-header {
-      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em;
-      text-transform: uppercase; color: var(--cyan); margin-bottom: 8px;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--cyan); margin-bottom: 10px;
       display: flex; align-items: center; justify-content: space-between;
     }
 
     .toggle-row {
-      display: flex; align-items: center; justify-content: space-between; font-size: 12.5px;
-      cursor: pointer; padding: 3px 4px; border-radius: 4px;
+      display: flex; align-items: center; justify-content: space-between; font-size: 13px;
+      cursor: pointer; padding: 6px; border-radius: 5px;
     }
-    .toggle-row:hover { background: rgba(255, 255, 255, 0.04); }
-    .toggle-left { display: flex; align-items: center; gap: 7px; }
+    .toggle-row:hover { background: var(--chip-bg); }
+    .toggle-left { display: flex; align-items: center; gap: 8px; }
     .toggle-row input { accent-color: var(--cyan); cursor: pointer; }
     .toggle-count { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 
     .filter-select {
-      width: 100%; background: rgba(5, 8, 15, 0.85); color: var(--text);
-      border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 4px;
-      padding: 5px 7px; font-size: 12px; margin-bottom: 6px;
+      width: 100%; background: var(--panel-sub); color: var(--text);
+      border: 1px solid var(--panel-border); border-radius: 5px;
+      padding: 7px 9px; font-size: 12.5px; margin-bottom: 8px;
     }
 
-    .legend-list { display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
-    .legend-item { display: flex; align-items: center; gap: 8px; }
-    .legend-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+    .legend-list { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-soft); }
+    .legend-item { display: flex; align-items: center; gap: 9px; }
+    .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 
-    .health-list { display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
+    .health-list { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
     .health-row {
       display: flex; justify-content: space-between; align-items: center;
-      padding: 4px 6px; border-radius: 4px; background: rgba(5, 8, 15, 0.55);
+      padding: 6px 8px; border-radius: 5px; background: var(--panel-sub);
     }
-    .health-badge { font-family: var(--font-mono); font-size: 9.5px; padding: 1px 5px; border-radius: 3px; }
-    .health-ok { background: rgba(34, 197, 94, 0.16); color: #86efac; }
-    .health-stale { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
-    .health-error { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .health-badge { font-family: var(--font-mono); font-size: 10px; padding: 2px 6px; border-radius: 3px; font-weight: 700; }
+    .health-ok { background: rgba(34, 197, 94, 0.18); color: #22c55e; }
+    .health-stale { background: rgba(245, 158, 11, 0.22); color: #f59e0b; }
+    .health-error { background: rgba(239, 68, 68, 0.22); color: #ef4444; }
 
     /* Right Rail */
     .right-rail {
-      position: fixed; top: 106px; right: 10px; bottom: 10px; width: 348px; z-index: 10;
+      position: fixed; top: 112px; right: 10px; bottom: 38px; width: 372px; z-index: 10;
       display: flex; flex-direction: column; gap: 8px;
     }
-    .detail-card { padding: 12px; max-height: 46%; overflow-y: auto; }
-    .feed-panel { padding: 10px 12px; flex: 1; display: flex; flex-direction: column; min-height: 140px; overflow: hidden; }
-    .activity-panel { padding: 10px 12px; height: 170px; display: flex; flex-direction: column; overflow: hidden; }
+    .detail-card { padding: 13px 14px; max-height: 50%; overflow-y: auto; }
+    .feed-panel { padding: 12px 14px; flex: 1; display: flex; flex-direction: column; min-height: 160px; overflow: hidden; }
+    .activity-panel { padding: 10px 12px; height: 145px; display: flex; flex-direction: column; overflow: hidden; }
 
-    .detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-    .detail-name { font-size: 14px; font-weight: 700; color: #f8fafc; line-height: 1.25; }
+    .detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .detail-name { font-size: 15.5px; font-weight: 700; color: var(--text); line-height: 1.35; }
     .status-badge {
-      font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase;
-      padding: 3px 7px; border-radius: 4px; flex-shrink: 0;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+      padding: 3px 8px; border-radius: 4px; flex-shrink: 0;
     }
-    .sev-critical { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
-    .sev-serious { background: rgba(249, 115, 22, 0.2); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.5); }
-    .sev-notable { background: rgba(234, 179, 8, 0.18); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.45); }
-    .sev-info { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.45); }
+    .sev-critical { background: rgba(239, 68, 68, 0.20); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.55); }
+    .sev-serious { background: rgba(249, 115, 22, 0.20); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.55); }
+    .sev-notable { background: rgba(234, 179, 8, 0.20); color: #ca8a04; border: 1px solid rgba(234, 179, 8, 0.55); }
+    .sev-info { background: rgba(59, 130, 246, 0.20); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.50); }
+    .sev-green { background: rgba(34, 197, 94, 0.18); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.45); }
+    .sev-amber { background: rgba(245, 158, 11, 0.20); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .sev-grey { background: rgba(100, 116, 139, 0.20); color: var(--muted); border: 1px solid rgba(100, 116, 139, 0.45); }
 
-    .detail-meta { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 8px; }
-    .meta-tag { padding: 2px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); }
-    .meta-tag.replay { color: #ddd6fe; border-color: rgba(167, 139, 250, 0.5); background: rgba(139, 92, 246, 0.18); font-weight: 700; }
-    .meta-tag.confirmed { color: #86efac; border-color: rgba(34, 197, 94, 0.45); }
-    .meta-tag.single { color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 10px; }
+    .meta-tag { padding: 2px 7px; border-radius: 4px; background: var(--chip-bg); border: 1px solid var(--chip-border); }
+    .meta-tag.replay { color: #8b5cf6; border-color: rgba(139, 92, 246, 0.5); background: rgba(139, 92, 246, 0.14); font-weight: 700; }
+    .meta-tag.confirmed { color: #22c55e; border-color: rgba(34, 197, 94, 0.45); }
+    .meta-tag.single { color: #f59e0b; border-color: rgba(245, 158, 11, 0.45); }
 
-    .detail-block { background: rgba(5, 8, 15, 0.65); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 4px; padding: 8px 9px; margin-bottom: 7px; font-size: 12px; line-height: 1.45; }
-    .detail-label { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
-    .urdu-text { direction: rtl; text-align: right; font-size: 13px; line-height: 1.65; color: #f1f5f9; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, 0.08); }
-    .source-link { color: var(--cyan); text-decoration: none; display: block; margin-top: 2px; font-size: 11.5px; }
+    .detail-block { background: var(--panel-sub); border: 1px solid var(--chip-border); border-radius: 6px; padding: 10px 11px; margin-bottom: 8px; font-size: 13px; line-height: 1.5; color: var(--text-soft); }
+    .detail-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+    .urdu-text { direction: rtl; text-align: right; font-size: 14px; line-height: 1.7; color: var(--text); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--chip-border); }
+    .source-link { color: var(--cyan); text-decoration: none; display: inline-block; margin-top: 3px; margin-right: 10px; font-size: 12px; font-weight: 600; }
     .source-link:hover { text-decoration: underline; }
 
-    .scroll-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
-    .feed-item {
-      background: rgba(5, 8, 15, 0.65); border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 4px; padding: 7px 9px; cursor: pointer; font-size: 12px;
-    }
-    .feed-item:hover { border-color: rgba(56, 189, 248, 0.45); }
-    .feed-top { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 3px; }
-    .feed-title { color: #f1f5f9; font-weight: 600; line-height: 1.3; }
+    .place-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 4px; }
+    .place-metric { background: var(--chip-bg); border: 1px solid var(--chip-border); border-radius: 4px; padding: 6px 8px; font-size: 12px; }
+    .place-metric strong { display: block; font-size: 13.5px; color: var(--text); }
 
-    /* Incident Markers (Primary, large, icon + solid/hollow ring) */
+    .scroll-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+    .feed-item {
+      background: var(--panel-sub); border: 1px solid var(--chip-border);
+      border-radius: 6px; padding: 9px 11px; cursor: pointer;
+    }
+    .feed-item:hover { border-color: var(--cyan); }
+    .feed-top { display: flex; justify-content: space-between; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
+    .feed-title { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.38; }
+
+    /* Markers */
     .incident-marker {
-      width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-      font-size: 13px; cursor: pointer; transition: transform 0.15s ease; color: #fff; font-weight: 700;
+      width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      font-size: 13.5px; cursor: pointer; transition: transform 0.15s ease; color: #fff; font-weight: 700;
     }
     .incident-marker:hover { transform: scale(1.22); z-index: 5; }
     .incident-marker.confirmed { border: 2.5px solid #ffffff; box-shadow: 0 0 12px rgba(255, 255, 255, 0.45); }
-    .incident-marker.single { border: 2px dashed rgba(255, 255, 255, 0.85); opacity: 0.92; }
-    .incident-marker.sev-bg-critical { background: rgba(239, 68, 68, 0.92); box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
-    .incident-marker.sev-bg-serious { background: rgba(249, 115, 22, 0.92); box-shadow: 0 0 12px rgba(249, 115, 22, 0.75); }
-    .incident-marker.sev-bg-notable { background: rgba(234, 179, 8, 0.90); color: #05080f; }
-    .incident-marker.sev-bg-info { background: rgba(59, 130, 246, 0.90); }
+    .incident-marker.single { border: 2px dashed rgba(255, 255, 255, 0.9); opacity: 0.94; }
+    body.theme-light .incident-marker.confirmed { border-color: #0f172a; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35); }
+    body.theme-light .incident-marker.single { border-color: #0f172a; }
+    .incident-marker.sev-bg-critical { background: rgba(239, 68, 68, 0.94); box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
+    .incident-marker.sev-bg-serious { background: rgba(249, 115, 22, 0.94); box-shadow: 0 0 12px rgba(249, 115, 22, 0.75); }
+    .incident-marker.sev-bg-notable { background: rgba(234, 179, 8, 0.92); color: #05080f; }
+    .incident-marker.sev-bg-info { background: rgba(59, 130, 246, 0.92); }
 
-    /* Conditions Markers (Secondary: small, semi-transparent, OFF by default) */
+    .search-pin {
+      width: 18px; height: 18px; border-radius: 50%; background: var(--cyan);
+      border: 3px solid #ffffff; box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.32);
+    }
+
     .cond-marker {
-      width: 8px; height: 8px; border-radius: 50%; opacity: 0.48; cursor: pointer;
-      border: 1px solid rgba(5, 8, 15, 0.7);
+      width: 9px; height: 9px; border-radius: 50%; opacity: 0.58; cursor: pointer;
+      border: 1px solid rgba(5, 8, 15, 0.75);
     }
     .cond-green { background: var(--green); }
     .cond-amber { background: var(--amber); }
@@ -208,28 +298,46 @@
 
     @keyframes pulse-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
     .maplibregl-ctrl-group { background: var(--panel) !important; border: 1px solid var(--panel-border) !important; }
-    .maplibregl-ctrl-group button span { filter: invert(0.9); }
+    body:not(.theme-light) .maplibregl-ctrl-group button span { filter: invert(0.9); }
 
     .few-banner {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35);
-      border-radius: 4px; padding: 5px 8px; margin-bottom: 6px; font-size: 11px; color: #fcd34d;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4);
+      border-radius: 5px; padding: 6px 9px; margin-bottom: 7px; font-size: 11.5px; color: #f59e0b;
     }
     .hud-footer {
       position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
       font-family: var(--font-mono); font-size: 10px; color: var(--muted);
-      background: rgba(10, 16, 30, 0.90); border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 4px; padding: 4px 12px; z-index: 20; pointer-events: none;
+      background: var(--panel); border: 1px solid var(--panel-border);
+      border-radius: 5px; padding: 4px 12px; z-index: 20; pointer-events: none;
       white-space: nowrap; text-align: center;
     }
+
+    .sheet-close-btn { display: none; }
+
     @media (max-width: 900px) {
       html, body { overflow-y: auto; height: auto; }
       #map { position: relative; height: 52vh; min-height: 320px; }
-      .topbar { position: sticky; top: 0; height: auto; flex-wrap: wrap; padding: 8px 10px; }
+      .topbar { position: sticky; top: 0; height: auto; padding: 8px 10px; gap: 8px; }
+      .search-form { max-width: 100%; order: 3; flex-basis: 100%; }
       .national-ticker { position: relative; top: 0; left: 0; right: 0; margin: 6px 10px; }
-      .left-rail, .right-rail { position: static; width: auto; margin: 8px 10px; max-height: none; }
+      .left-icon-bar {
+        position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); top: auto;
+        flex-direction: row; z-index: 26; border-radius: 999px; padding: 5px 8px;
+      }
+      .icon-btn::after { display: none; }
+      .left-drawer.open {
+        position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: 100%;
+        max-height: 62vh; border-radius: 14px 14px 0 0; z-index: 35; padding: 16px;
+      }
+      .right-rail { position: static; width: auto; margin: 8px 10px 72px; max-height: none; }
       .detail-card { max-height: none; }
-      .hud-footer { position: static; transform: none; margin: 8px 10px; white-space: normal; }
+      .detail-card.mobile-sheet-open {
+        position: fixed; left: 0; right: 0; bottom: 0; max-height: 68vh;
+        border-radius: 14px 14px 0 0; z-index: 35; overflow-y: auto; padding: 16px;
+      }
+      .sheet-close-btn { display: inline-block; }
+      .hud-footer { position: static; transform: none; margin: 8px 10px 72px; white-space: normal; }
     }
   </style>
 </head>
@@ -246,25 +354,37 @@
       </div>
       <div>
         <div class="brand-title">SENTINEL PK</div>
-        <div class="brand-sub">NATIONWIDE INCIDENT DESK</div>
+        <div class="brand-sub">PAKISTAN INCIDENT DESK</div>
       </div>
     </div>
 
+    <form class="search-form" id="place-search-form">
+      <input id="place-search-input" class="search-input" type="search" maxlength="80" placeholder="Search place in Pakistan..." aria-label="Search place in Pakistan" />
+      <button class="btn-hud" id="btn-place-search" type="submit">GO</button>
+    </form>
+
+    <div class="seg-control" role="group" aria-label="Time window">
+      <button class="seg-btn" data-hours="6" type="button">6h</button>
+      <button class="seg-btn active" data-hours="24" type="button">24h</button>
+      <button class="seg-btn" data-hours="48" type="button">48h</button>
+    </div>
+
     <div class="status-strip">
-      <div class="stat-chip" style="font-weight: 700; color: #f1f5f9; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.35);">
+      <div class="stat-chip" style="font-weight: 700; color: var(--cyan);">
         <span id="cnt-total-summary">0 on map, 0 national</span>
       </div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--critical);"></span><span id="cnt-critical">0</span> CRITICAL</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--serious);"></span><span id="cnt-serious">0</span> SERIOUS</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--notable);"></span><span id="cnt-notable">0</span> NOTABLE</div>
-      <div class="stat-chip"><span class="stat-swatch" style="background: var(--info);"></span><span id="cnt-info">0</span> INFO</div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--critical);"></span><span id="cnt-critical">0</span></div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--serious);"></span><span id="cnt-serious">0</span></div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--notable);"></span><span id="cnt-notable">0</span></div>
+      <div class="stat-chip"><span class="stat-swatch" style="background: var(--info);"></span><span id="cnt-info">0</span></div>
     </div>
 
     <div class="clock-group">
       <div>PKT <span class="clock-value" id="pkt-clock">--:--:--</span></div>
-      <div>Last checked <span class="clock-value" id="last-checked">--:--</span></div>
+      <div>Checked <span class="clock-value" id="last-checked">--:--</span></div>
+      <button class="btn-hud" id="btn-theme" type="button" title="Toggle light or dark basemap">LIGHT MAP</button>
       <button class="btn-hud" id="btn-replay" type="button">REPLAY DEMO: OFF</button>
-      <button class="btn-hud" id="btn-reset-view" type="button">PAKISTAN VIEW</button>
+      <button class="btn-hud" id="btn-reset-view" type="button">PK VIEW</button>
       <button class="btn-hud" id="btn-refresh" type="button">REFRESH</button>
     </div>
   </header>
@@ -273,23 +393,46 @@
   <div class="national-ticker hud-panel">
     <span class="ticker-label">NATIONAL</span>
     <div class="ticker-items" id="national-ticker">
-      <span style="color: var(--muted);">No nationwide (unlocalized) incidents right now.</span>
+      <span style="color: var(--muted);">No nationwide or region-wide incidents in this window.</span>
     </div>
   </div>
 
-  <!-- Left Rail -->
-  <aside class="left-rail">
-    <section class="section-card hud-panel">
-      <div class="section-header"><span>Layers &amp; Filters</span></div>
+  <!-- Compact Left Icon Bar -->
+  <nav class="left-icon-bar hud-panel" aria-label="Map tools">
+    <button class="icon-btn" id="icon-incidents" data-drawer="layers" data-tooltip="Incidents Layer" title="Incidents Layer" type="button">&#9888;<span class="dot-ind"></span></button>
+    <button class="icon-btn" id="icon-earthquakes" data-drawer="layers" data-tooltip="Earthquakes Layer" title="Earthquakes Layer" type="button">&#12336;<span class="dot-ind"></span></button>
+    <button class="icon-btn layer-off" id="icon-conditions" data-drawer="layers" data-tooltip="Conditions (Watch Points)" title="Conditions (Watch Points)" type="button">&#127780;<span class="dot-ind"></span></button>
+    <button class="icon-btn" id="icon-filters" data-drawer="filters" data-tooltip="Filters" title="Filters" type="button">&#9783;</button>
+    <button class="icon-btn" id="icon-sources" data-drawer="sources" data-tooltip="Source Health" title="Source Health" type="button">&#128225;</button>
+    <button class="icon-btn" id="icon-legend" data-drawer="legend" data-tooltip="Legend" title="Legend" type="button">&#9432;</button>
+  </nav>
+
+  <!-- Collapsible Left Drawer (opens on icon click) -->
+  <aside class="left-drawer hud-panel" id="left-drawer">
+    <div class="drawer-pane" id="pane-layers" style="display: none;">
+      <div class="section-header">
+        <span>Map Layers</span>
+        <button class="drawer-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <label class="toggle-row">
         <span class="toggle-left"><input type="checkbox" id="toggle-incidents" checked /> Incidents</span>
         <span class="toggle-count" id="layer-cnt-incidents">0</span>
       </label>
-      <label class="toggle-row" style="margin-bottom: 8px;">
+      <label class="toggle-row">
+        <span class="toggle-left"><input type="checkbox" id="toggle-earthquakes" checked /> Earthquakes (USGS)</span>
+        <span class="toggle-count" id="layer-cnt-earthquakes">0</span>
+      </label>
+      <label class="toggle-row">
         <span class="toggle-left"><input type="checkbox" id="toggle-conditions" /> Conditions (Watch Points)</span>
         <span class="toggle-count" id="layer-cnt-conditions">0</span>
       </label>
+    </div>
 
+    <div class="drawer-pane" id="pane-filters" style="display: none;">
+      <div class="section-header">
+        <span>Filters</span>
+        <button class="drawer-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <select id="filter-category" class="filter-select">
         <option value="all">All Categories</option>
         <option value="weather_hazard">Weather Hazard</option>
@@ -301,7 +444,6 @@
         <option value="civic">Civic</option>
         <option value="national_milestone">National Milestone</option>
       </select>
-
       <select id="filter-severity" class="filter-select" style="margin-bottom: 0;">
         <option value="all">All Severities</option>
         <option value="critical">Critical</option>
@@ -309,49 +451,58 @@
         <option value="notable">Notable</option>
         <option value="info">Info / Milestone</option>
       </select>
-    </section>
+    </div>
 
-    <section class="section-card hud-panel">
-      <div class="section-header"><span>Legend</span></div>
+    <div class="drawer-pane" id="pane-sources" style="display: none;">
+      <div class="section-header">
+        <span>Source Health</span>
+        <button class="drawer-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="health-list" id="source-health-list">
+        <div style="color: var(--muted);">Loading feed status...</div>
+      </div>
+    </div>
+
+    <div class="drawer-pane" id="pane-legend" style="display: none;">
+      <div class="section-header">
+        <span>Legend</span>
+        <button class="drawer-close" type="button" aria-label="Close">&times;</button>
+      </div>
       <div class="legend-list">
         <div class="legend-item"><span class="legend-dot" style="background: var(--critical);"></span> Critical (mass casualty / M5.5+)</div>
         <div class="legend-item"><span class="legend-dot" style="background: var(--serious);"></span> Serious (casualties / corroborated)</div>
         <div class="legend-item"><span class="legend-dot" style="background: var(--notable);"></span> Notable (single source / civic)</div>
         <div class="legend-item"><span class="legend-dot" style="background: var(--info);"></span> Info / National Milestone</div>
-        <div class="legend-item"><span class="legend-dot" style="border: 2px solid #fff;"></span> Solid ring = Reported by 2+ outlets</div>
-        <div class="legend-item"><span class="legend-dot" style="border: 2px dashed #fff;"></span> Hollow ring = Single source</div>
+        <div class="legend-item"><span class="legend-dot" style="border: 2px solid var(--text);"></span> Solid ring = Reported by 2+ outlets</div>
+        <div class="legend-item"><span class="legend-dot" style="border: 2px dashed var(--text);"></span> Hollow ring = Single source</div>
       </div>
-    </section>
-
-    <section class="section-card hud-panel">
-      <div class="section-header"><span>Source Health</span></div>
-      <div class="health-list" id="source-health-list">
-        <div style="color: var(--muted);">Loading feed status...</div>
-      </div>
-    </section>
+    </div>
   </aside>
 
   <!-- Right Rail -->
   <aside class="right-rail">
-    <section class="detail-card hud-panel">
+    <section class="detail-card hud-panel" id="detail-card">
       <div class="section-header">
-        <span>Incident &amp; Telemetry Card</span>
-        <span id="detail-pill" style="color: var(--muted);">STANDBY</span>
+        <span id="detail-title-header">Detail Card</span>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span id="detail-pill" style="color: var(--muted);">STANDBY</span>
+          <button class="drawer-close sheet-close-btn" id="btn-close-detail-sheet" type="button" aria-label="Close">&times;</button>
+        </div>
       </div>
-      <div id="detail-body" style="font-size: 12px; color: var(--muted);">
-        Click any incident marker or feed item to inspect English/Urdu summary, sources, and nearby Conditions telemetry.
+      <div id="detail-body" style="font-size: 13px; color: var(--muted); line-height: 1.5;">
+        Search any Pakistani city above or click an incident marker to view plain-language briefings, verification evidence, and nearby weather.
       </div>
     </section>
 
     <section class="feed-panel hud-panel">
       <div class="section-header">
         <span>Today's Headlines (<span id="feed-count">0</span>)</span>
-        <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 2px 6px; font-size: 10px;">URDU: OFF</button>
+        <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 3px 7px; font-size: 10.5px;">URDU: OFF</button>
       </div>
-      <div id="feed-summary-text" style="font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-bottom: 5px;">0 on map, 0 national</div>
+      <div id="feed-summary-text" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 6px;">0 on map, 0 national</div>
       <div id="few-reports-banner" class="few-banner" style="display: none;">
         <span>Few reports in the last 24h</span>
-        <button class="btn-hud" id="btn-48h" type="button" style="padding: 2px 6px; font-size: 10px;">Show last 48h</button>
+        <button class="btn-hud" id="btn-48h" type="button" style="padding: 3px 7px; font-size: 10.5px;">Show last 48h</button>
       </div>
       <div class="scroll-list" id="incident-feed"></div>
     </section>
@@ -374,6 +525,7 @@
     const PAKISTAN_BOUNDS = [[52.0, 19.0], [86.0, 40.5]];
     const PAKISTAN_FIT_BOUNDS = [[60.87, 23.69], [77.84, 37.14]];
     const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
+    const OPENFREEMAP_LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron";
     const FALLBACK_HUD_STYLE = {
       version: 8, sources: {},
       layers: [{ id: "hud-bg", type: "background", paint: { "background-color": "#060a12" } }]
@@ -390,6 +542,17 @@
       national_milestone: "\u2B50",
     };
 
+    const CATEGORY_LABELS = {
+      weather_hazard: "Weather",
+      road_traffic: "Road/Traffic",
+      earthquake_disaster: "Quake",
+      accident_fire: "Accident/Fire",
+      security: "Security",
+      health: "Health",
+      civic: "Civic",
+      national_milestone: "Milestone",
+    };
+
     const state = {
       incidents: [],
       national: [],
@@ -397,24 +560,28 @@
       conditions: [],
       incidentMarkers: [],
       conditionMarkers: [],
+      searchMarker: null,
       showIncidents: true,
+      showEarthquakes: true,
       showConditions: false,
       replayMode: false,
       urduHeadlines: false,
+      lightMap: false,
       hoursWindow: 24,
       categoryFilter: "all",
       severityFilter: "all",
-      outlineLoaded: false,
+      activeDrawer: null,
+      outlineGeojson: null,
     };
 
     function getPakistanFitPadding() {
       const w = window.innerWidth, h = window.innerHeight;
-      if (w < 960) return { top: 104, bottom: 24, left: 24, right: 24 };
+      if (w < 960) return { top: 96, bottom: 24, left: 20, right: 20 };
       return {
-        top: Math.min(112, Math.round(h * 0.16)),
-        bottom: 24,
-        left: Math.min(284, Math.round(w * 0.22)),
-        right: Math.min(368, Math.round(w * 0.28)),
+        top: Math.min(116, Math.round(h * 0.16)),
+        bottom: 42,
+        left: state.activeDrawer ? 360 : 72,
+        right: Math.min(392, Math.round(w * 0.30)),
       };
     }
 
@@ -439,7 +606,7 @@
 
     let usedFallback = false;
     map.on("error", (ev) => {
-      if (!usedFallback && !state.outlineLoaded && ev?.error) {
+      if (!usedFallback && !state.outlineGeojson && ev?.error) {
         usedFallback = true;
         map.setStyle(FALLBACK_HUD_STYLE);
       }
@@ -457,26 +624,45 @@
       }
     }
 
-    map.on("load", async () => {
+    async function ensurePakistanOutline() {
+      try {
+        if (!state.outlineGeojson) {
+          const res = await fetch("/static/pakistan_outline.geojson");
+          if (!res.ok) return;
+          state.outlineGeojson = await res.json();
+        }
+        if (!map.getSource("pakistan-outline")) {
+          map.addSource("pakistan-outline", { type: "geojson", data: state.outlineGeojson });
+          map.addLayer({
+            id: "pakistan-fill",
+            type: "fill",
+            source: "pakistan-outline",
+            paint: { "fill-color": state.lightMap ? "#0284c7" : "#38bdf8", "fill-opacity": state.lightMap ? 0.05 : 0.04 },
+          });
+          map.addLayer({
+            id: "pakistan-border",
+            type: "line",
+            source: "pakistan-outline",
+            paint: { "line-color": state.lightMap ? "#0284c7" : "#38bdf8", "line-width": 1.6, "line-opacity": 0.85 },
+          });
+        }
+      } catch (err) {
+        console.warn("Outline error:", err);
+      }
+    }
+
+    map.on("style.load", async () => {
       applyLatinBasemapLabels();
+      await ensurePakistanOutline();
+    });
+
+    map.on("load", async () => {
       map.resize();
       fitPakistanView(0);
       map.setMinZoom(Math.max(3.0, map.getZoom() - 0.2));
-      await loadPakistanOutline();
+      await ensurePakistanOutline();
       await Promise.all([loadIncidents(), loadConditions(), loadSourceHealth(), loadAgentActivity()]);
     });
-
-    async function loadPakistanOutline() {
-      try {
-        const res = await fetch("/static/pakistan_outline.geojson");
-        if (!res.ok) return;
-        const geojson = await res.json();
-        map.addSource("pakistan-outline", { type: "geojson", data: geojson });
-        map.addLayer({ id: "pakistan-fill", type: "fill", source: "pakistan-outline", paint: { "fill-color": "#38bdf8", "fill-opacity": 0.04 } });
-        map.addLayer({ id: "pakistan-border", type: "line", source: "pakistan-outline", paint: { "line-color": "#38bdf8", "line-width": 1.6, "line-opacity": 0.85 } });
-        state.outlineLoaded = true;
-      } catch (err) { console.warn("Outline error:", err); }
-    }
 
     async function loadIncidents() {
       const res = await fetch(`/api/incidents?replay=${state.replayMode ? "true" : "false"}&hours=${state.hoursWindow}`);
@@ -489,17 +675,18 @@
       const counts = data.counts || {};
       const mapCount = data.map_count != null ? data.map_count : state.incidents.length;
       const natCount = data.national_count != null ? data.national_count : state.national.length;
+      const quakeCount = state.incidents.filter((i) => i.category === "earthquake_disaster").length;
+      const nonQuakeCount = state.incidents.length - quakeCount;
       const summaryText = `${mapCount} on map, ${natCount} national`;
-      const sumEl = document.getElementById("cnt-total-summary");
-      if (sumEl) sumEl.textContent = summaryText;
 
+      document.getElementById("cnt-total-summary").textContent = summaryText;
       document.getElementById("cnt-critical").textContent = counts.critical ?? 0;
       document.getElementById("cnt-serious").textContent = counts.serious ?? 0;
       document.getElementById("cnt-notable").textContent = counts.notable ?? 0;
       document.getElementById("cnt-info").textContent = counts.info ?? 0;
-      document.getElementById("layer-cnt-incidents").textContent = `${mapCount} on map`;
-      const feedSumEl = document.getElementById("feed-summary-text");
-      if (feedSumEl) feedSumEl.textContent = summaryText;
+      document.getElementById("layer-cnt-incidents").textContent = `${nonQuakeCount}`;
+      document.getElementById("layer-cnt-earthquakes").textContent = `${quakeCount}`;
+      document.getElementById("feed-summary-text").textContent = summaryText;
 
       const fewBanner = document.getElementById("few-reports-banner");
       fewBanner.style.display = (!state.replayMode && data.few_reports && state.hoursWindow === 24) ? "flex" : "none";
@@ -538,7 +725,7 @@
           <div class="health-row">
             <div>
               <div style="font-weight: 600;">${escapeHtml(s.source_name)}</div>
-              <div style="font-size: 10px; color: var(--muted);">${s.items_found} items &bull; ${escapeHtml(ageTxt)}</div>
+              <div style="font-size: 10.5px; color: var(--muted);">${s.items_found} items &bull; ${escapeHtml(ageTxt)}</div>
             </div>
             <span class="health-badge ${badgeCls}">${escapeHtml(s.status.toUpperCase())}</span>
           </div>
@@ -552,9 +739,9 @@
       const data = await res.json();
       const items = data.activity || [];
       document.getElementById("activity-list").innerHTML = items.map((a) => `
-        <div class="feed-item" style="cursor: default;">
+        <div class="feed-item" style="cursor: default; padding: 7px 9px;">
           <div class="feed-top"><span>${escapeHtml(a.agent_name)}</span><span>${escapeHtml(formatHHMM(a.created_at))} PKT</span></div>
-          <div style="font-weight: 600; font-size: 11px;">${escapeHtml(a.action)}</div>
+          <div style="font-weight: 600; font-size: 11.5px;">${escapeHtml(a.action)}</div>
           <div style="color: var(--muted); font-size: 11px;">${escapeHtml(a.result)}</div>
         </div>
       `).join("");
@@ -562,6 +749,9 @@
 
     function filteredIncidents() {
       return state.incidents.filter((inc) => {
+        const isQuake = inc.category === "earthquake_disaster";
+        if (isQuake && !state.showEarthquakes) return false;
+        if (!isQuake && !state.showIncidents) return false;
         if (state.categoryFilter !== "all" && inc.category !== state.categoryFilter) return false;
         if (state.severityFilter !== "all" && inc.severity !== state.severityFilter) return false;
         return true;
@@ -586,7 +776,7 @@
     function renderNationalTicker() {
       const el = document.getElementById("national-ticker");
       if (!state.national.length) {
-        el.innerHTML = `<span style="color: var(--muted);">No nationwide (unlocalized) incidents right now.</span>`;
+        el.innerHTML = `<span style="color: var(--muted);">No nationwide or region-wide incidents in this window.</span>`;
         return;
       }
       el.innerHTML = state.national.map((inc, idx) => {
@@ -594,10 +784,10 @@
           ? `Region-wide (${escapeHtml(inc.location_text)}) `
           : "";
         return `
-        <span class="ticker-item" data-nat-idx="${idx}">
-          [${escapeHtml(inc.severity.toUpperCase())}] ${regTag}${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(inc.title)}
-        </span>
-      `;
+          <span class="ticker-item" data-nat-idx="${idx}">
+            [${escapeHtml(inc.severity.toUpperCase())}] ${regTag}${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(inc.title)}
+          </span>
+        `;
       }).join("");
       el.querySelectorAll("[data-nat-idx]").forEach((node) => {
         node.addEventListener("click", () => showIncidentCard(state.national[Number(node.dataset.natIdx)]));
@@ -631,10 +821,10 @@
             <span>${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${escapeHtml(outletNamesText(inc))}</span>
           </div>
           <div class="feed-title" style="${state.urduHeadlines ? "direction:rtl;text-align:right;" : ""}">${inc.is_replay ? "[REPLAY] " : ""}${escapeHtml(titleTxt)}</div>
-          <div style="font-size: 10.5px; color: var(--muted); margin-top: 3px;">${placeTag}</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">${placeTag}</div>
         </div>
       `;
-      }).join("") : `<div style="color: var(--muted); font-size: 12px;">No matching incidents.</div>`;
+      }).join("") : `<div style="color: var(--muted); font-size: 13px;">No matching incidents in this window.</div>`;
 
       feedEl.querySelectorAll("[data-inc-idx]").forEach((node) => {
         node.addEventListener("click", () => {
@@ -646,7 +836,6 @@
         });
       });
 
-      if (!state.showIncidents) return;
       for (const inc of items) {
         if (inc.lat == null || inc.lon == null) continue;
         if (inc.location_precision === "province" || inc.location_precision === "unknown") continue;
@@ -682,8 +871,16 @@
       }
     }
 
+    function openDetailSheetMobile() {
+      if (window.innerWidth <= 900) {
+        document.getElementById("detail-card").classList.add("mobile-sheet-open");
+      }
+    }
+
     function showIncidentCard(inc) {
-      document.getElementById("detail-pill").textContent = inc.category.toUpperCase();
+      openDetailSheetMobile();
+      document.getElementById("detail-title-header").textContent = "Incident Card";
+      document.getElementById("detail-pill").textContent = CATEGORY_LABELS[inc.category] || inc.category.toUpperCase();
       const replayTag = inc.is_replay ? `<span class="meta-tag replay">REPLAY &bull; ${escapeHtml((inc.published_at || "").slice(0, 10))}</span>` : "";
       const confTag = inc.confirmed
         ? `<span class="meta-tag confirmed">Reported by 2+ outlets (${inc.source_count})</span>`
@@ -728,7 +925,7 @@
         verBlock = `
           <div class="detail-block">
             <div class="detail-label">Verification &bull; <span class="status-badge ${badgeClass}" style="display:inline-block; font-size:10px; padding:2px 6px;">${escapeHtml(badgeLabel)}</span></div>
-            <ul style="margin:4px 0 0 16px; padding:0; font-size:11px; color:#cbd5e1; line-height:1.4;">${evItems || "<li>Data check completed</li>"}</ul>
+            <ul style="margin:5px 0 0 16px; padding:0; font-size:12px; line-height:1.45;">${evItems || "<li>Data check completed</li>"}</ul>
           </div>
         `;
       }
@@ -745,7 +942,7 @@
           <span class="meta-tag">${escapeHtml(hoursAgoText(inc.published_at))} &bull; ${escapeHtml(outletNamesText(inc))}</span>
         </div>
         <div class="detail-block">
-          <div class="detail-label">Briefing (EN / UR)</div>
+          <div class="detail-label">Summary (EN / UR)</div>
           <div>${escapeHtml(inc.reason_en)}</div>
           <div class="urdu-text">${escapeHtml(inc.reason_ur)}</div>
         </div>
@@ -760,15 +957,91 @@
     }
 
     function showConditionCard(feature) {
+      openDetailSheetMobile();
       const p = feature.properties;
+      document.getElementById("detail-title-header").textContent = "Watch Point";
       document.getElementById("detail-pill").textContent = "CONDITION";
       document.getElementById("detail-body").innerHTML = `
         <div class="detail-title-row">
           <div class="detail-name">${escapeHtml(p.name)}</div>
-          <span class="status-badge sev-${p.colour === "amber" ? "serious" : "info"}">${escapeHtml(p.colour)}</span>
+          <span class="status-badge sev-${escapeHtml(p.colour)}">${escapeHtml(p.colour)}</span>
         </div>
         <div class="detail-block">${escapeHtml(p.reason)}</div>
         <div class="detail-block">Source: ${escapeHtml(p.source)} &bull; ${escapeHtml(hoursAgoText(p.checked_at))}</div>
+      `;
+    }
+
+    function showPlaceCard(data) {
+      openDetailSheetMobile();
+      const place = data.place || {};
+      const cond = data.conditions || {};
+      const nearest = data.nearest_watch_points || [];
+      const inc30 = data.incidents_30km || [];
+      const rep50 = data.reports_50km || [];
+
+      document.getElementById("detail-title-header").textContent = "Place Card";
+      document.getElementById("detail-pill").textContent = place.admin1 ? place.admin1.toUpperCase() : "PAKISTAN";
+
+      const visKm = cond.visibility_m != null ? `${(cond.visibility_m / 1000).toFixed(1)} km` : "--";
+      const tempTxt = cond.temperature_c != null ? `${cond.temperature_c}°C` : "--";
+      const rainTxt = cond.precipitation_mm != null ? `${cond.precipitation_mm} mm` : "--";
+      const pmTxt = cond.pm2_5 != null ? `${cond.pm2_5} µg/m³` : "--";
+
+      const wpHtml = nearest.map((w) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 0; border-bottom:1px solid var(--chip-border);">
+          <span>${escapeHtml(w.name)} (${w.distance_km} km)</span>
+          <span class="status-badge sev-${escapeHtml(w.colour)}" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(w.colour)}</span>
+        </div>
+      `).join("");
+
+      const inc30Html = inc30.length ? inc30.map((inc) => `
+        <div style="padding:5px 0; border-bottom:1px solid var(--chip-border);">
+          <span class="status-badge sev-${escapeHtml(inc.severity)}" style="font-size:9px; padding:1px 5px; margin-right:5px;">${escapeHtml(inc.severity)}</span>
+          <strong>${escapeHtml(inc.title)}</strong>
+          <div style="font-size:11px; color:var(--muted);">${inc.distance_km} km away &bull; ${escapeHtml(hoursAgoText(inc.published_at))}</div>
+        </div>
+      `).join("") : `<div style="color:var(--muted);">None within 30 km.</div>`;
+
+      const rep50Html = rep50.length ? rep50.map((r) => {
+        const firstSrc = (r.sources && r.sources[0]) || {};
+        const link = firstSrc.url ? `<a class="source-link" href="${escapeHtml(firstSrc.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(firstSrc.name || "Source")} &#8599;</a>` : escapeHtml(outletNamesText(r));
+        return `
+          <div style="padding:5px 0; border-bottom:1px solid var(--chip-border);">
+            <div style="font-weight:600;">${escapeHtml(r.title)}</div>
+            <div style="font-size:11px; color:var(--muted);">${r.distance_km} km away &bull; ${escapeHtml(hoursAgoText(r.published_at))} &bull; ${link}</div>
+          </div>
+        `;
+      }).join("") : `<div style="color:var(--muted);">No recent reports within 50 km.</div>`;
+
+      document.getElementById("detail-body").innerHTML = `
+        <div class="detail-title-row">
+          <div class="detail-name">${escapeHtml(place.name || "Place")}${place.admin1 ? `, ${escapeHtml(place.admin1)}` : ""}</div>
+          <span class="status-badge sev-info">${data.hours || 24}H</span>
+        </div>
+        <div class="detail-block" style="font-weight:600; color:var(--text);">
+          ${escapeHtml(data.summary || "")}
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">Current Conditions (Open-Meteo)</div>
+          <div class="place-metrics">
+            <div class="place-metric"><span style="color:var(--muted);">Temp</span><strong>${escapeHtml(tempTxt)}</strong></div>
+            <div class="place-metric"><span style="color:var(--muted);">Rain</span><strong>${escapeHtml(rainTxt)}</strong></div>
+            <div class="place-metric"><span style="color:var(--muted);">Visibility</span><strong>${escapeHtml(visKm)}</strong></div>
+            <div class="place-metric"><span style="color:var(--muted);">Air Quality (PM2.5)</span><strong>${escapeHtml(pmTxt)}</strong></div>
+          </div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">Nearest 3 Watch Points</div>
+          ${wpHtml || '<div style="color:var(--muted);">None available</div>'}
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">Incidents Within 30 km (${inc30.length})</div>
+          ${inc30Html}
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">Recent Reports Within 50 km (${rep50.length})</div>
+          ${rep50Html}
+        </div>
       `;
     }
 
@@ -791,20 +1064,121 @@
       return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
 
-    document.getElementById("toggle-incidents").addEventListener("change", (e) => { state.showIncidents = e.target.checked; renderIncidents(); });
-    document.getElementById("toggle-conditions").addEventListener("change", (e) => { state.showConditions = e.target.checked; renderConditions(); });
+    function updateLayerIconIndicators() {
+      document.getElementById("icon-incidents").classList.toggle("layer-off", !state.showIncidents);
+      document.getElementById("icon-earthquakes").classList.toggle("layer-off", !state.showEarthquakes);
+      document.getElementById("icon-conditions").classList.toggle("layer-off", !state.showConditions);
+    }
+
+    function openLeftDrawer(drawerName, btnId) {
+      const drawer = document.getElementById("left-drawer");
+      const sameBtn = state.activeDrawer === btnId;
+      document.querySelectorAll(".left-icon-bar .icon-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".drawer-pane").forEach((p) => { p.style.display = "none"; });
+
+      if (sameBtn) {
+        state.activeDrawer = null;
+        drawer.classList.remove("open");
+        return;
+      }
+      state.activeDrawer = btnId;
+      document.getElementById(btnId).classList.add("active");
+      document.getElementById(`pane-${drawerName}`).style.display = "block";
+      drawer.classList.add("open");
+    }
+
+    document.querySelectorAll(".left-icon-bar .icon-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openLeftDrawer(btn.dataset.drawer, btn.id);
+      });
+    });
+
+    document.querySelectorAll(".left-drawer .drawer-close").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeDrawer = null;
+        document.getElementById("left-drawer").classList.remove("open");
+        document.querySelectorAll(".left-icon-bar .icon-btn").forEach((b) => b.classList.remove("active"));
+      });
+    });
+
+    document.getElementById("btn-close-detail-sheet").addEventListener("click", () => {
+      document.getElementById("detail-card").classList.remove("mobile-sheet-open");
+    });
+
+    document.getElementById("toggle-incidents").addEventListener("change", (e) => {
+      state.showIncidents = e.target.checked;
+      updateLayerIconIndicators();
+      renderIncidents();
+    });
+    document.getElementById("toggle-earthquakes").addEventListener("change", (e) => {
+      state.showEarthquakes = e.target.checked;
+      updateLayerIconIndicators();
+      renderIncidents();
+    });
+    document.getElementById("toggle-conditions").addEventListener("change", (e) => {
+      state.showConditions = e.target.checked;
+      updateLayerIconIndicators();
+      renderConditions();
+    });
     document.getElementById("filter-category").addEventListener("change", (e) => { state.categoryFilter = e.target.value; renderIncidents(); });
     document.getElementById("filter-severity").addEventListener("change", (e) => { state.severityFilter = e.target.value; renderIncidents(); });
+
+    async function setHoursWindow(hrs) {
+      state.hoursWindow = hrs;
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.hours) === hrs));
+      await loadIncidents();
+    }
+
+    document.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setHoursWindow(Number(btn.dataset.hours)));
+    });
+    document.getElementById("btn-48h").addEventListener("click", () => setHoursWindow(48));
+
+    document.getElementById("place-search-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("place-search-input");
+      const btn = document.getElementById("btn-place-search");
+      const q = input.value.trim();
+      if (!q) return;
+      btn.disabled = true;
+      btn.textContent = "...";
+      try {
+        const res = await fetch(`/api/place?q=${encodeURIComponent(q)}&hours=${state.hoursWindow}&replay=${state.replayMode ? "true" : "false"}`);
+        const data = await res.json();
+        if (!res.ok) {
+          openDetailSheetMobile();
+          document.getElementById("detail-title-header").textContent = "Place Search";
+          document.getElementById("detail-pill").textContent = "NOT FOUND";
+          document.getElementById("detail-body").innerHTML = `<div class="detail-block">${escapeHtml(data.detail || "Place not found in Pakistan.")}</div>`;
+          return;
+        }
+        if (state.searchMarker) state.searchMarker.remove();
+        const pinEl = document.createElement("div");
+        pinEl.className = "search-pin";
+        state.searchMarker = new maplibregl.Marker({ element: pinEl, anchor: "center" })
+          .setLngLat([data.place.lon, data.place.lat])
+          .addTo(map);
+        map.flyTo({ center: [data.place.lon, data.place.lat], zoom: 9.5, speed: 1.2 });
+        showPlaceCard(data);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "GO";
+      }
+    });
+
+    document.getElementById("btn-theme").addEventListener("click", (e) => {
+      state.lightMap = !state.lightMap;
+      document.body.classList.toggle("theme-light", state.lightMap);
+      e.currentTarget.textContent = state.lightMap ? "DARK MAP" : "LIGHT MAP";
+      map.setStyle(state.lightMap ? OPENFREEMAP_LIGHT_STYLE : OPENFREEMAP_DARK_STYLE);
+    });
+
     document.getElementById("btn-reset-view").addEventListener("click", () => fitPakistanView(700));
     document.getElementById("btn-urdu-toggle").addEventListener("click", (e) => {
       state.urduHeadlines = !state.urduHeadlines;
       e.currentTarget.textContent = state.urduHeadlines ? "URDU: ON" : "URDU: OFF";
       e.currentTarget.classList.toggle("active", state.urduHeadlines);
       renderIncidents();
-    });
-    document.getElementById("btn-48h").addEventListener("click", async () => {
-      state.hoursWindow = 48;
-      await loadIncidents();
     });
 
     document.getElementById("btn-replay").addEventListener("click", async (e) => {

@@ -869,6 +869,135 @@ def test_replay_off_by_default(tmp_path, monkeypatch):
         db.DEFAULT_DB_PATH = orig_db
 
 
+def test_place_radius_filters_and_time_filter(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app as app_mod
+    import db
+    from agents import filter_incidents_by_radius
+    from app import app
+    from db import upsert_incident
+
+    db_file = tmp_path / "place_radius.db"
+    init_db(db_file)
+    curr_now = datetime.now(timezone.utc)
+    future_exp = (curr_now + timedelta(hours=72)).isoformat()
+
+    # Center: Lahore (31.5580, 74.3507)
+    # 1) ~0 km away, 2h ago
+    upsert_incident(
+        {
+            "dedup_key": "lhr_near",
+            "title": "Lahore smog closure 2h ago",
+            "category": "weather_hazard",
+            "severity": "serious",
+            "status": "ongoing",
+            "location_text": "Lahore",
+            "location_precision": "city",
+            "lat": 31.5580,
+            "lon": 74.3507,
+            "national": 0,
+            "sources": [{"name": "Dawn", "url": "https://dawn.com/l1"}],
+            "reason_en": "Smog in Lahore",
+            "reason_ur": "لاہور میں اسموگ",
+            "published_at": (curr_now - timedelta(hours=2)).isoformat(),
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+    # 2) ~36 km away (Sheikhupura: 31.7129, 73.9856) -> outside 30km, inside 50km, 10h ago
+    upsert_incident(
+        {
+            "dedup_key": "skp_40km",
+            "title": "Sheikhupura fog 10h ago",
+            "category": "road_traffic",
+            "severity": "notable",
+            "status": "closed",
+            "location_text": "Sheikhupura",
+            "location_precision": "city",
+            "lat": 31.7129,
+            "lon": 73.9856,
+            "national": 0,
+            "sources": [{"name": "Geo News", "url": "https://geo.tv/s1"}],
+            "reason_en": "Fog near Sheikhupura",
+            "reason_ur": "شیخوپورہ کے قریب دھند",
+            "published_at": (curr_now - timedelta(hours=10)).isoformat(),
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+    # 3) ~18 km away (Kasur? Actually ~49km, let's use Muridke 31.8026, 74.2577 -> ~28.6km), 36h ago (48h window only)
+    upsert_incident(
+        {
+            "dedup_key": "mrd_36h",
+            "title": "Muridke traffic 36h ago",
+            "category": "road_traffic",
+            "severity": "notable",
+            "status": "ongoing",
+            "location_text": "Muridke",
+            "location_precision": "city",
+            "lat": 31.8026,
+            "lon": 74.2577,
+            "national": 0,
+            "sources": [{"name": "ARY News", "url": "https://arynews.tv/m1"}],
+            "reason_en": "Traffic at Muridke",
+            "reason_ur": "مریدکے میں ٹریفک",
+            "published_at": (curr_now - timedelta(hours=36)).isoformat(),
+            "expires_at": future_exp,
+        },
+        db_path=db_file,
+    )
+
+    all_24 = get_incidents(hours=24, db_path=db_file)
+    r30 = filter_incidents_by_radius(31.5580, 74.3507, all_24, radius_km=30.0)
+    r50 = filter_incidents_by_radius(31.5580, 74.3507, all_24, radius_km=50.0)
+    assert [x["dedup_key"] for x in r30] == ["lhr_near"]
+    assert {x["dedup_key"] for x in r50} == {"lhr_near", "skp_40km"}
+
+    monkeypatch.setattr(
+        app_mod,
+        "fetch_weather_for_coords",
+        lambda lat, lon, timeout=8: {
+            "temperature_c": 18.0,
+            "precipitation_mm": 0.0,
+            "visibility_m": 6000.0,
+            "pm2_5": 165.0,
+            "source": "mock",
+        },
+    )
+
+    orig_db = db.DEFAULT_DB_PATH
+    try:
+        db.DEFAULT_DB_PATH = db_file
+        client = TestClient(app)
+
+        # 6h window: only lhr_near
+        res_6 = client.get("/api/place?q=Lahore&hours=6").json()
+        assert len(res_6["incidents_30km"]) == 1
+        assert len(res_6["reports_50km"]) == 1
+        assert "1 incident within 30 km in the last 6h" == res_6["summary"]
+
+        # 24h window: 1 in 30km, 2 in 50km
+        res_24 = client.get("/api/place?q=Lahore&hours=24").json()
+        assert len(res_24["incidents_30km"]) == 1
+        assert len(res_24["reports_50km"]) == 2
+        assert len(res_24["nearest_watch_points"]) == 3
+
+        # 48h window: 2 in 30km (lhr_near + mrd_36h), 3 in 50km
+        res_48 = client.get("/api/place?q=Lahore&hours=48").json()
+        assert len(res_48["incidents_30km"]) == 2
+        assert len(res_48["reports_50km"]) == 3
+
+        # Remote place with no incidents (Gwadar) -> empty disclaimer
+        res_gwd = client.get("/api/place?q=Gwadar&hours=24").json()
+        assert len(res_gwd["incidents_30km"]) == 0
+        assert len(res_gwd["reports_50km"]) == 0
+        assert "No reports found in our sources." in res_gwd["summary"]
+    finally:
+        db.DEFAULT_DB_PATH = orig_db
+
+
+
 
 
 

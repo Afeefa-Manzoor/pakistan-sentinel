@@ -141,6 +141,51 @@ def fetch_weather_for_points(
     return observations
 
 
+def fetch_weather_for_coords(
+    lat: float,
+    lon: float,
+    timeout: int = 8,
+) -> dict[str, Any]:
+    """Fetch current Open-Meteo weather and PM2.5 conditions for a single (lat, lon)."""
+    now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    session = requests.Session()
+    session.headers.update({"User-Agent": "SentinelPK/0.3"})
+    out: dict[str, Any] = {
+        "observed_at": now_iso,
+        "temperature_c": None,
+        "humidity_pct": None,
+        "precipitation_mm": None,
+        "visibility_m": None,
+        "wind_kmh": None,
+        "pm2_5": None,
+        "source": "Open-Meteo unavailable",
+    }
+    try:
+        fc = _fetch_open_meteo_batch(session, FORECAST_URL, [lat], [lon], FORECAST_VARS, timeout)
+        if fc:
+            cur = fc[0].get("current") or {}
+            if cur:
+                out["observed_at"] = cur.get("time") or now_iso
+                out["temperature_c"] = cur.get("temperature_2m")
+                out["humidity_pct"] = cur.get("relative_humidity_2m")
+                out["precipitation_mm"] = cur.get("precipitation")
+                out["visibility_m"] = cur.get("visibility")
+                out["wind_kmh"] = cur.get("wind_speed_10m")
+                out["source"] = "Open-Meteo Forecast API"
+        aq = _fetch_open_meteo_batch(session, AIR_QUALITY_URL, [lat], [lon], "pm2_5", timeout)
+        if aq:
+            aq_cur = aq[0].get("current") or {}
+            if aq_cur.get("pm2_5") is not None:
+                out["pm2_5"] = aq_cur.get("pm2_5")
+                if "Forecast" in out["source"]:
+                    out["source"] = "Open-Meteo Forecast + Air Quality API"
+                else:
+                    out["source"] = "Open-Meteo Air Quality API"
+    finally:
+        session.close()
+    return out
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     pts = load_watch_points()

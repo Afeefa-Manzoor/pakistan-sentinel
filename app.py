@@ -17,7 +17,14 @@ from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agents import cleanup_outside_pakistan, process_incidents_pipeline, sync_usgs_earthquakes
+from agents import (
+    cleanup_outside_pakistan,
+    filter_incidents_by_radius,
+    haversine_km,
+    process_incidents_pipeline,
+    search_pakistan_place,
+    sync_usgs_earthquakes,
+)
 from db import (
     DEFAULT_DB_PATH,
     get_active_events,
@@ -30,7 +37,7 @@ from db import (
     save_observations,
     upsert_points,
 )
-from fetch_weather import fetch_weather_for_points, load_watch_points
+from fetch_weather import fetch_weather_for_coords, fetch_weather_for_points, load_watch_points
 from news import fetch_recent_news, fetch_usgs_earthquakes, load_replay_articles
 from rules import classify_point, load_profiles
 
@@ -282,6 +289,99 @@ def api_sources():
 def api_activity():
     """Return the last 50 agent steps, newest first."""
     return {"activity": get_recent_activity(limit=50)}
+
+
+@app.get("/api/place")
+def api_place(
+    q: str = Query(..., min_length=1, max_length=80),
+    hours: int = Query(default=24, ge=1, le=168),
+    replay: bool = Query(default=False),
+):
+    """Search a place in Pakistan and return Open-Meteo conditions, 3 nearest watch points, and 30km/50km incidents."""
+    cleaned = q.strip()
+    if not cleaned:
+        return JSONResponse({"detail": "Search query cannot be empty."}, status_code=400)
+
+    watch_points = load_watch_points(WATCH_POINTS_CSV)
+    place = search_pakistan_place(cleaned, watch_points=watch_points, timeout=8)
+    if place is None:
+        return JSONResponse({"detail": f"No matching place found inside Pakistan for '{cleaned}'."}, status_code=404)
+
+    plat, plon = float(place["lat"]), float(place["lon"])
+    conditions = fetch_weather_for_coords(plat, plon, timeout=8)
+
+    # Nearest 3 watch points (with latest status from DB if available)
+    config = load_profiles()
+    now = datetime.now(timezone.utc)
+    db_pts = get_latest_points_with_status(now_iso=now.replace(microsecond=0).isoformat())
+    source_pts = db_pts if db_pts else watch_points
+    nearest_wps: list[dict[str, Any]] = []
+    for row in source_pts:
+        dist = haversine_km(plat, plon, float(row["lat"]), float(row["lon"]))
+        if "fetched_at" in row and row["fetched_at"]:
+            obs = {
+                "fetched_at": row["fetched_at"],
+                "observed_at": row["observed_at"],
+                "temperature_c": row["temperature_c"],
+                "humidity_pct": row["humidity_pct"],
+                "precipitation_mm": row["precipitation_mm"],
+                "visibility_m": row["visibility_m"],
+                "wind_kmh": row["wind_kmh"],
+                "pm2_5": row["pm2_5"],
+                "source": row["obs_source"],
+            }
+            st = classify_point(row, obs, config, confirmed_event=None, now=now)
+            colour = st["colour"]
+            reason = st["reason"]
+            temp_c = row["temperature_c"]
+            vis_m = row["visibility_m"]
+            pm2_5 = row["pm2_5"]
+        else:
+            colour = "grey"
+            reason = "No observation"
+            temp_c = vis_m = pm2_5 = None
+        nearest_wps.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "type": row.get("type", ""),
+                "province": row.get("province", ""),
+                "distance_km": round(dist, 1),
+                "colour": colour,
+                "reason": reason,
+                "temperature_c": temp_c,
+                "visibility_m": vis_m,
+                "pm2_5": pm2_5,
+            }
+        )
+    nearest_wps.sort(key=lambda w: w["distance_km"])
+    nearest_wps = nearest_wps[:3]
+
+    rows = get_incidents(include_replay=replay, hours=hours)
+    for r in rows:
+        if "sources_json" in r and isinstance(r["sources_json"], str):
+            r["sources"] = json.loads(r.pop("sources_json", "[]"))
+
+    incidents_30km = filter_incidents_by_radius(plat, plon, rows, radius_km=30.0)
+    reports_50km = filter_incidents_by_radius(plat, plon, rows, radius_km=50.0)
+
+    if len(incidents_30km) > 0:
+        summary = f"{len(incidents_30km)} incident{'s' if len(incidents_30km) != 1 else ''} within 30 km in the last {hours}h"
+    elif len(reports_50km) > 0:
+        summary = f"0 incidents within 30 km ({len(reports_50km)} within 50 km) in the last {hours}h"
+    else:
+        summary = "No reports found in our sources. This does not mean the area is safe; check official advice or NHMP 130."
+
+    return {
+        "place": place,
+        "conditions": conditions,
+        "nearest_watch_points": nearest_wps,
+        "incidents_30km": incidents_30km,
+        "reports_50km": reports_50km,
+        "summary": summary,
+        "hours": hours,
+        "replay": replay,
+    }
 
 
 @app.get("/api/points")

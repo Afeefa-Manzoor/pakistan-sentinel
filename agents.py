@@ -980,6 +980,78 @@ def geocode_incident_location(
     }
 
 
+def filter_incidents_by_radius(
+    lat: float,
+    lon: float,
+    incidents: list[dict[str, Any]],
+    radius_km: float = 30.0,
+) -> list[dict[str, Any]]:
+    """Return geolocated incidents within radius_km of (lat, lon), sorted by distance."""
+    matched: list[dict[str, Any]] = []
+    for inc in incidents:
+        ilat = inc.get("lat")
+        ilon = inc.get("lon")
+        prec = inc.get("location_precision")
+        if ilat is None or ilon is None or inc.get("national") or prec in ("province", "unknown"):
+            continue
+        dist = haversine_km(lat, lon, float(ilat), float(ilon))
+        if dist <= radius_km:
+            matched.append({**inc, "distance_km": round(dist, 1)})
+    matched.sort(key=lambda r: (r["distance_km"], r.get("published_at") or ""))
+    return matched
+
+
+def search_pakistan_place(
+    query: str,
+    watch_points: list[dict[str, Any]] | None = None,
+    timeout: int = 8,
+    geocode_candidates_fn: Callable[[str, int], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
+    """Resolve a user place search query inside Pakistan using built-ins/watch points or Open-Meteo."""
+    q = re.sub(r"[\x00-\x1f\x7f]+", " ", (query or "")).strip()[:80]
+    if not q:
+        return None
+    q_low = q.lower()
+    wps = watch_points if watch_points is not None else load_watch_points()
+
+    for wp in wps:
+        wp_base = re.sub(r"\s*\([^)]*\)", "", wp["name"]).strip().lower()
+        if q_low == wp_base or q_low == wp["name"].lower():
+            return {
+                "name": wp["name"],
+                "admin1": wp.get("province", ""),
+                "lat": float(wp["lat"]),
+                "lon": float(wp["lon"]),
+            }
+
+    if q_low in BUILTIN_PK_PLACES:
+        plat, plon = BUILTIN_PK_PLACES[q_low]
+        prov = BUILTIN_PK_CITY_PROVINCE.get(q_low) or (
+            BUILTIN_PK_DISTRICTS[q_low][2] if q_low in BUILTIN_PK_DISTRICTS else ""
+        )
+        return {"name": q.title(), "admin1": prov, "lat": plat, "lon": plon}
+
+    fn = geocode_candidates_fn or _geocode_open_meteo_pk_candidates
+    candidates = fn(q, timeout)
+    for c in candidates:
+        fcode = str(c.get("feature_code") or "").upper()
+        if fcode == "PCLI":
+            continue
+        try:
+            clat = float(c["latitude"])
+            clon = float(c["longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if inside_pakistan(clat, clon):
+            return {
+                "name": str(c.get("name") or q),
+                "admin1": str(c.get("admin1") or ""),
+                "lat": clat,
+                "lon": clon,
+            }
+    return None
+
+
 def compute_severity(
     category: str,
     deaths: int | None,
