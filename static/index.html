@@ -903,9 +903,10 @@
            Status: <strong>${escapeHtml((inc.nearby_colour || "grey").toUpperCase())}</strong> &bull;
            Temp: ${inc.nearby_temp_c ?? "--"}&deg;C &bull; Vis: ${inc.nearby_visibility_m != null ? (inc.nearby_visibility_m / 1000).toFixed(1) + " km" : "--"} &bull; PM2.5: ${inc.nearby_pm2_5 ?? "--"}</div>`
         : "";
-      const sourcesHtml = (inc.sources || []).map((s) =>
-        `<a class="source-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)} &#8599;</a>`
-      ).join("");
+      const sourcesHtml = (inc.sources || []).map((s) => {
+        const safeUrl = sanitizeHttpUrl(s.url);
+        return `<a class="source-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)} &#8599;</a>`;
+      }).join("");
 
       let verBlock = "";
       const vVerdict = inc.verification_verdict || "unverified";
@@ -1014,7 +1015,8 @@
 
       const rep50Html = rep50.length ? rep50.map((r) => {
         const firstSrc = (r.sources && r.sources[0]) || {};
-        const link = firstSrc.url ? `<a class="source-link" href="${escapeHtml(firstSrc.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(firstSrc.name || "Source")} &#8599;</a>` : escapeHtml(outletNamesText(r));
+        const safeUrl = sanitizeHttpUrl(firstSrc.url);
+        const link = (safeUrl !== "#") ? `<a class="source-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(firstSrc.name || "Source")} &#8599;</a>` : escapeHtml(outletNamesText(r));
         return `
           <div style="padding:5px 0; border-bottom:1px solid var(--chip-border);">
             <div style="font-weight:600;">${escapeHtml(r.title)}</div>
@@ -1078,6 +1080,15 @@
       }
       const d = new Date(clean);
       return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    function sanitizeHttpUrl(rawUrl) {
+      if (!rawUrl || typeof rawUrl !== "string") return "#";
+      const trimmed = rawUrl.trim();
+      if (/^https?:\/\//i.test(trimmed)) {
+        return trimmed;
+      }
+      return "#";
     }
 
     function hoursAgoText(iso) {

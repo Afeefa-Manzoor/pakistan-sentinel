@@ -57,6 +57,8 @@ MAX_ARTICLES_PER_CYCLE = 40
 _last_refresh_utc: str | None = None
 _last_refresh_error: str | None = None
 _is_updating: bool = False
+_last_trigger_monotonic: float = 0.0
+_MIN_CYCLE_INTERVAL_SECONDS: float = 30.0
 _refresh_lock = threading.Lock()
 
 
@@ -256,19 +258,35 @@ def health():
 
 @app.post("/api/cycle")
 def trigger_cycle(x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret")):
-    """Trigger one background cycle when X-Cron-Secret matches CRON_SECRET (for Cloud Scheduler)."""
+    """Trigger one background cycle when X-Cron-Secret matches CRON_SECRET (rate-limited)."""
+    global _last_trigger_monotonic
     expected = os.getenv("CRON_SECRET", "").strip()
     if not expected or not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+
+    import time
+    now_m = time.monotonic()
+    if now_m - _last_trigger_monotonic < _MIN_CYCLE_INTERVAL_SECONDS:
+        return JSONResponse({"status": "rate_limited", "detail": "Cycle request rate limited (30s cooldown)"}, status_code=429)
+
     if _refresh_lock.locked():
         return JSONResponse({"status": "accepted", "detail": "Cycle already running"}, status_code=202)
+
+    _last_trigger_monotonic = now_m
     threading.Thread(target=refresh_all_points, daemon=True).start()
     return JSONResponse({"status": "accepted", "detail": "Cycle started in background"}, status_code=202)
 
 
 @app.post("/api/refresh")
 def trigger_refresh():
-    """Manually trigger an immediate weather + incident refresh cycle."""
+    """Manually trigger an immediate weather + incident refresh cycle (rate-limited)."""
+    global _last_trigger_monotonic
+    import time
+    now_m = time.monotonic()
+    if now_m - _last_trigger_monotonic < _MIN_CYCLE_INTERVAL_SECONDS:
+        return JSONResponse({"status": "rate_limited", "detail": "Refresh rate limited. Please wait 30 seconds."}, status_code=429)
+
+    _last_trigger_monotonic = now_m
     return refresh_all_points()
 
 

@@ -120,9 +120,18 @@ def fetch_recent_news(
     try:
         for source_name, feed_url in active_feeds.items():
             try:
-                resp = session.get(feed_url, timeout=timeout)
+                resp = session.get(feed_url, timeout=timeout, stream=True)
                 resp.raise_for_status()
-                parsed = feedparser.parse(resp.text)
+                # Limit RSS feed download to 2 MB to prevent memory exhaustion
+                content_chunks = []
+                bytes_read = 0
+                for chunk in resp.iter_content(chunk_size=16384):
+                    content_chunks.append(chunk)
+                    bytes_read += len(chunk)
+                    if bytes_read > 2 * 1024 * 1024:
+                        break
+                raw_bytes = b"".join(content_chunks)
+                parsed = feedparser.parse(raw_bytes)
             except Exception as exc:
                 logger.warning("RSS fetch failed for %s (%s): %s", source_name, feed_url, exc)
                 feed_status[source_name] = f"error: {exc}"
@@ -235,8 +244,13 @@ def fetch_usgs_earthquakes(
             },
             headers={"User-Agent": "SentinelPK/0.3"},
             timeout=timeout,
+            stream=True,
         )
         resp.raise_for_status()
+        raw_content = resp.content
+        if len(raw_content) > 5 * 1024 * 1024:
+            logger.warning("USGS payload exceeds 5MB limit")
+            return []
         features = resp.json().get("features") or []
     except Exception as exc:
         logger.warning("USGS earthquake fetch failed: %s", exc)
