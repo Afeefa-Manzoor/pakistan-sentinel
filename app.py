@@ -240,7 +240,7 @@ def index():
 
 @app.get("/healthz")
 def healthz():
-    """Lightweight liveness check for Cloud Run."""
+    """Lightweight liveness check for Render and container orchestrators."""
     return {"status": "ok"}
 
 

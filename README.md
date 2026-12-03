@@ -84,7 +84,7 @@ uvicorn app:app --host 127.0.0.1 --port 8000
 
 Open `http://127.0.0.1:8000` in your browser.
 - By default (`REPLAY=0`), **LIVE** mode shows only real incidents published within the selected Asia/Karachi time window (`6h` / `24h` / `48h`). Use the **REPLAY DEMO** toggle in the top bar (or set `REPLAY=1` when seeding) to inspect real historical flood/fog disruption cases.
-- For Cloud Run deployment instructions (`Dockerfile`, Secret Manager, and Cloud Scheduler `POST /api/cycle`), see [DEPLOY.md](DEPLOY.md).
+- For deployment instructions (`Dockerfile`, environment variables, and `POST /api/cycle`), see [DEPLOY.md](DEPLOY.md).
 
 ---
 
@@ -123,7 +123,8 @@ to compute category, location, and severity agreement percentages against the li
 - **Single Gemini API key & quota:** Running on one free-tier key means bursts can hit rate limits; batches are capped at 20 headlines and tool verification is capped at 5 critical/serious incidents per cycle.
 - **Simplified border polygon:** `static/pakistan_outline.geojson` is a simplified outline, so `inside_pakistan` applies a 10 km border buffer (verified across all 93 watch points).
 - **Single-source reports:** Uncorroborated stories from a single outlet can still appear if in scope, but are visually distinguished with a dashed hollow ring and labelled `Single source`.
-- **Ephemeral SQLite on Cloud Run:** SQLite (`DB_PATH`) does not persist across Cloud Run container restarts or scale-to-zero events; incidents and observations rebuild automatically on the next cycle. Moving to Firestore is future work.
+- **Ephemeral SQLite on Render:** SQLite (`DB_PATH`) does not persist across container restarts or sleep cycles on Render's free tier; incidents and observations rebuild automatically during the startup fetch cycle.
+- **Buildathon Event Credits:** The DevFest Buildathon event credit was claimed and used for Gemini API and Antigravity usage during development. Per the organizers, the app is deployed outside Google Cloud.
 
 ---
 

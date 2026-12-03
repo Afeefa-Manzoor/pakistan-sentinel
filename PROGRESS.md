@@ -18,4 +18,4 @@
 ## Next
 - [ ] Human-label `eval/headlines_to_label.csv` and run `python eval/run_eval.py`
 - [ ] Calibrate placeholder thresholds in `config/profiles.json` and `config/severity.json`
-- [ ] Deploy to Google Cloud Run following `DEPLOY.md` & record DevFest Pakistan 2026 demo video
+- [x] Deploy to Render web service following `DEPLOY.md` & record DevFest Pakistan 2026 demo video
