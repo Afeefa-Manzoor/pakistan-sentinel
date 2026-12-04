@@ -315,17 +315,61 @@
 
     /* Right Rail */
     .right-rail {
-      position: fixed; top: 136px; right: 10px; bottom: 38px; width: 372px; z-index: 10;
+      position: fixed; top: 136px; right: 10px; bottom: 38px; width: 410px; z-index: 10;
       display: flex; flex-direction: column; gap: 8px;
     }
-    .detail-card { padding: 13px 14px; max-height: 50%; overflow-y: auto; }
-    .feed-panel { padding: 12px 14px; flex: 1; display: flex; flex-direction: column; min-height: 160px; overflow: hidden; }
-    .activity-panel { padding: 10px 12px; height: 145px; display: flex; flex-direction: column; overflow: hidden; }
+    .detail-card {
+      padding: 12px 14px; max-height: 52%; overflow-y: auto; transition: max-height 0.25s ease, padding 0.2s ease;
+    }
+    .detail-card.standby-collapsed {
+      max-height: 44px; overflow: hidden; padding-bottom: 8px;
+    }
+    .detail-card.standby-collapsed #detail-body {
+      display: none;
+    }
+    .btn-hud-icon {
+      background: transparent; border: 1px solid var(--chip-border); color: var(--muted);
+      border-radius: 4px; width: 22px; height: 22px; font-size: 11px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+    }
+    .btn-hud-icon:hover { color: var(--cyan); border-color: var(--cyan); }
+
+    .feed-panel {
+      padding: 12px 14px; flex: 1; display: flex; flex-direction: column; min-height: 220px; overflow: hidden;
+    }
+
+    /* Rail Tabs */
+    .rail-tab-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+      border-bottom: 1px solid var(--chip-border); padding-bottom: 8px;
+    }
+    .rail-tabs {
+      display: inline-flex; background: var(--panel-sub); border: 1px solid var(--panel-border);
+      border-radius: 6px; padding: 2px; gap: 2px;
+    }
+    .rail-tab {
+      background: transparent; color: var(--muted); border: 1px solid transparent; padding: 5px 11px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 700; border-radius: 4px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease;
+    }
+    .rail-tab:hover { color: var(--text); }
+    .rail-tab.active { background: rgba(56, 189, 248, 0.18); color: var(--cyan); border-color: rgba(56, 189, 248, 0.45); }
+    .tab-badge {
+      background: var(--chip-bg); border: 1px solid var(--chip-border); color: var(--text);
+      font-size: 10px; padding: 1px 5px; border-radius: 10px; min-width: 16px; text-align: center;
+    }
+    .activity-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--cyan);
+      box-shadow: 0 0 6px var(--cyan); animation: pulse-live 1.6s ease-in-out infinite; display: inline-block;
+    }
+    .tab-content {
+      flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+    }
 
     .detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-    .detail-name { font-size: 15.5px; font-weight: 700; color: var(--text); line-height: 1.35; }
+    .detail-name { font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.35; }
     .status-badge {
-      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-transform: uppercase;
       padding: 3px 8px; border-radius: 4px; flex-shrink: 0;
     }
     .sev-critical { background: rgba(239, 68, 68, 0.20); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.55); }
@@ -336,30 +380,47 @@
     .sev-amber { background: rgba(245, 158, 11, 0.20); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.45); }
     .sev-grey { background: rgba(100, 116, 139, 0.20); color: var(--muted); border: 1px solid rgba(100, 116, 139, 0.45); }
 
-    .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 10px; }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin-bottom: 10px; }
     .meta-tag { padding: 2px 7px; border-radius: 4px; background: var(--chip-bg); border: 1px solid var(--chip-border); }
     .meta-tag.replay { color: #8b5cf6; border-color: rgba(139, 92, 246, 0.5); background: rgba(139, 92, 246, 0.14); font-weight: 700; }
     .meta-tag.confirmed { color: #22c55e; border-color: rgba(34, 197, 94, 0.45); }
     .meta-tag.single { color: #f59e0b; border-color: rgba(245, 158, 11, 0.45); }
 
-    .detail-block { background: var(--panel-sub); border: 1px solid var(--chip-border); border-radius: 6px; padding: 10px 11px; margin-bottom: 8px; font-size: 13px; line-height: 1.5; color: var(--text-soft); }
-    .detail-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
-    .urdu-text { direction: rtl; text-align: right; font-size: 14px; line-height: 1.7; color: var(--text); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--chip-border); }
-    .source-link { color: var(--cyan); text-decoration: none; display: inline-block; margin-top: 3px; margin-right: 10px; font-size: 12px; font-weight: 600; }
+    .detail-block { background: var(--panel-sub); border: 1px solid var(--chip-border); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; font-size: 13.5px; line-height: 1.5; color: var(--text-soft); }
+    .detail-label { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+    .urdu-text { direction: rtl; text-align: right; font-size: 15px; line-height: 1.8; color: var(--text); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--chip-border); }
+    .source-link { color: var(--cyan); text-decoration: none; display: inline-block; margin-top: 3px; margin-right: 10px; font-size: 12.5px; font-weight: 600; }
     .source-link:hover { text-decoration: underline; }
 
     .place-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 4px; }
     .place-metric { background: var(--chip-bg); border: 1px solid var(--chip-border); border-radius: 4px; padding: 6px 8px; font-size: 12px; }
     .place-metric strong { display: block; font-size: 13.5px; color: var(--text); }
 
-    .scroll-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+    .scroll-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 3px; }
     .feed-item {
       background: var(--panel-sub); border: 1px solid var(--chip-border);
-      border-radius: 6px; padding: 9px 11px; cursor: pointer;
+      border-radius: 6px; padding: 10px 12px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
     }
-    .feed-item:hover { border-color: var(--cyan); }
-    .feed-top { display: flex; justify-content: space-between; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
-    .feed-title { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.38; }
+    .feed-item:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.04); }
+    .feed-top { display: flex; justify-content: space-between; gap: 6px; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+    .feed-title { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.42; }
+
+    /* Activity Items */
+    .activity-item {
+      background: var(--panel-sub); border: 1px solid var(--chip-border);
+      border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px;
+      transition: border-color 0.15s;
+    }
+    .activity-item:hover { border-color: rgba(56, 189, 248, 0.45); }
+    .activity-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .activity-agent-tag {
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+      color: var(--cyan); background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 2px 7px; border-radius: 4px;
+    }
+    .activity-time { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+    .activity-action { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.35; }
+    .activity-result { font-size: 12px; color: var(--text-soft); line-height: 1.45; word-break: break-word; }
 
     /* Markers */
     .incident-marker {
@@ -602,38 +663,58 @@
 
   <!-- Right Rail -->
   <aside class="right-rail">
-    <section class="detail-card hud-panel" id="detail-card">
-      <div class="section-header">
-        <span id="detail-title-header">Detail Card</span>
+    <!-- Detail Card (Collapsible when idle, auto-expands on selection) -->
+    <section class="detail-card hud-panel standby-collapsed" id="detail-card">
+      <div class="section-header" id="detail-card-header" style="cursor: pointer; margin-bottom: 0;">
+        <span id="detail-title-header">Incident / Place Details</span>
         <div style="display: flex; align-items: center; gap: 6px;">
           <span id="detail-pill" style="color: var(--muted);">STANDBY</span>
+          <button class="btn-hud-icon" id="btn-toggle-detail" type="button" title="Collapse / Expand" aria-label="Toggle details">&#9656;</button>
           <button class="drawer-close sheet-close-btn" id="btn-close-detail-sheet" type="button" aria-label="Close">&times;</button>
         </div>
       </div>
-      <div id="detail-body" style="font-size: 13px; color: var(--muted); line-height: 1.5;">
-        Search any Pakistani city above or click an incident marker to view plain-language briefings, verification evidence, and nearby weather.
+      <div id="detail-body" style="font-size: 13px; color: var(--muted); line-height: 1.5; margin-top: 8px;">
+        Click any incident marker or watch point to view plain-language briefings, verification evidence, and nearby weather.
       </div>
     </section>
 
-    <section class="feed-panel hud-panel">
-      <div class="section-header">
-        <span>Today's Headlines (<span id="feed-count">0</span>)</span>
-        <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 3px 7px; font-size: 10.5px;">URDU: OFF</button>
+    <!-- Main Tabbed Panel for Headlines & Agent Activity -->
+    <section class="feed-panel hud-panel" id="main-tab-panel">
+      <!-- Tabs Header -->
+      <div class="rail-tab-header">
+        <div class="rail-tabs">
+          <button class="rail-tab active" id="tab-btn-headlines" type="button">
+            <span>Today's Headlines</span>
+            <span class="tab-badge" id="feed-count">0</span>
+          </button>
+          <button class="rail-tab" id="tab-btn-activity" type="button">
+            <span>Agent Activity</span>
+            <span class="activity-dot" title="Live stream"></span>
+          </button>
+        </div>
+        <div class="rail-tab-actions">
+          <button class="btn-hud" id="btn-urdu-toggle" type="button" style="padding: 4px 8px; font-size: 11px;">URDU: OFF</button>
+        </div>
       </div>
-      <div id="feed-summary-text" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-bottom: 6px;">0 on map, 0 national</div>
-      <div id="few-reports-banner" class="few-banner" style="display: none;">
-        <span>Few reports in the last 24h</span>
-        <button class="btn-hud" id="btn-48h" type="button" style="padding: 3px 7px; font-size: 10.5px;">Show last 48h</button>
-      </div>
-      <div class="scroll-list" id="incident-feed"></div>
-    </section>
 
-    <section class="activity-panel hud-panel">
-      <div class="section-header">
-        <span>Agent Activity</span>
-        <span>LIVE LOG</span>
+      <!-- Tab Content: Headlines -->
+      <div class="tab-content" id="tab-content-headlines">
+        <div id="feed-summary-text" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); margin: 2px 0 8px 0;">0 on map, 0 national</div>
+        <div id="few-reports-banner" class="few-banner" style="display: none;">
+          <span>Few reports in the last 24h</span>
+          <button class="btn-hud" id="btn-48h" type="button" style="padding: 3px 7px; font-size: 11px;">Show last 48h</button>
+        </div>
+        <div class="scroll-list" id="incident-feed"></div>
       </div>
-      <div class="scroll-list" id="activity-list"></div>
+
+      <!-- Tab Content: Agent Activity -->
+      <div class="tab-content" id="tab-content-activity" style="display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin: 2px 0 8px 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);">
+          <span>Autonomous agent telemetry &amp; tool actions</span>
+          <span style="color: var(--cyan); font-weight: 700;">LIVE LOG</span>
+        </div>
+        <div class="scroll-list" id="activity-list"></div>
+      </div>
     </section>
   </aside>
 
@@ -945,11 +1026,19 @@
       if (!res.ok) return;
       const data = await res.json();
       const items = data.activity || [];
-      document.getElementById("activity-list").innerHTML = items.map((a) => `
-        <div class="feed-item" style="cursor: default; padding: 7px 9px;">
-          <div class="feed-top"><span>${escapeHtml(a.agent_name)}</span><span>${escapeHtml(formatHHMM(a.created_at))} PKT</span></div>
-          <div style="font-weight: 600; font-size: 11.5px;">${escapeHtml(a.action)}</div>
-          <div style="color: var(--muted); font-size: 11px;">${escapeHtml(a.result)}</div>
+      const listEl = document.getElementById("activity-list");
+      if (!items.length) {
+        listEl.innerHTML = `<div style="padding: 20px; text-align: center; color: var(--muted); font-size: 13px;">No recent agent activity logged.</div>`;
+        return;
+      }
+      listEl.innerHTML = items.map((a) => `
+        <div class="activity-item">
+          <div class="activity-header">
+            <span class="activity-agent-tag">${escapeHtml(a.agent_name)}</span>
+            <span class="activity-time">${escapeHtml(formatHHMM(a.created_at))} PKT</span>
+          </div>
+          <div class="activity-action">${escapeHtml(a.action)}</div>
+          <div class="activity-result">${escapeHtml(a.result)}</div>
         </div>
       `).join("");
     }
@@ -1086,7 +1175,17 @@
       }
     }
 
+    function expandDetailCard() {
+      const card = document.getElementById("detail-card");
+      if (card) {
+        card.classList.remove("standby-collapsed");
+        const btn = document.getElementById("btn-toggle-detail");
+        if (btn) btn.innerHTML = "&#9662;";
+      }
+    }
+
     function openDetailSheetMobile() {
+      expandDetailCard();
       if (window.innerWidth <= 900) {
         document.getElementById("detail-card").classList.add("mobile-sheet-open");
       }
@@ -1353,6 +1452,55 @@
     document.getElementById("btn-close-detail-sheet").addEventListener("click", () => {
       document.getElementById("detail-card").classList.remove("mobile-sheet-open");
     });
+
+    // Detail Card collapse / expand toggle
+    const detailCard = document.getElementById("detail-card");
+    const btnToggleDetail = document.getElementById("btn-toggle-detail");
+    const detailHeader = document.getElementById("detail-card-header");
+
+    function toggleDetailCard() {
+      if (!detailCard) return;
+      const isCollapsed = detailCard.classList.toggle("standby-collapsed");
+      if (btnToggleDetail) btnToggleDetail.innerHTML = isCollapsed ? "&#9656;" : "&#9662;";
+    }
+
+    if (btnToggleDetail) {
+      btnToggleDetail.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleDetailCard();
+      });
+    }
+    if (detailHeader) {
+      detailHeader.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        toggleDetailCard();
+      });
+    }
+
+    // Rail Tabs (Headlines vs Agent Activity)
+    const tabHeadlines = document.getElementById("tab-btn-headlines");
+    const tabActivity = document.getElementById("tab-btn-activity");
+    const contentHeadlines = document.getElementById("tab-content-headlines");
+    const contentActivity = document.getElementById("tab-content-activity");
+    const btnUrduToggle = document.getElementById("btn-urdu-toggle");
+
+    if (tabHeadlines && tabActivity) {
+      tabHeadlines.addEventListener("click", () => {
+        tabHeadlines.classList.add("active");
+        tabActivity.classList.remove("active");
+        contentHeadlines.style.display = "flex";
+        contentActivity.style.display = "none";
+        if (btnUrduToggle) btnUrduToggle.style.display = "inline-block";
+      });
+
+      tabActivity.addEventListener("click", () => {
+        tabActivity.classList.add("active");
+        tabHeadlines.classList.remove("active");
+        contentActivity.style.display = "flex";
+        contentHeadlines.style.display = "none";
+        if (btnUrduToggle) btnUrduToggle.style.display = "none";
+      });
+    }
 
     document.getElementById("toggle-incidents").addEventListener("change", (e) => {
       state.showIncidents = e.target.checked;
